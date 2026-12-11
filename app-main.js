@@ -788,13 +788,23 @@ window.renderHistorial = () => {
     }
 };
 
-// ============================================
+/// ============================================
 // TAB 2: GESTIÓN DE RETIROS
 // ============================================
 window.toggleFormRetiro = () => {
     const cont = document.getElementById('form-retiro-container');
     if (!cont) return;
-    cont.style.display = (cont.style.display === 'none' || !cont.style.display) ? 'block' : 'none';
+    const abrir = (cont.style.display === 'none' || !cont.style.display);
+    cont.style.display = abrir ? 'block' : 'none';
+
+    if (abrir) {
+        const selRep = document.getElementById('ret_repartidor');
+        if (selRep) {
+            const activos = window.repartidoresGlobal.filter(r => r.activo !== false && !r.eliminado);
+            selRep.innerHTML = '<option value="">-- Sin asignar --</option>' +
+                activos.map(r => `<option value="${r.nombre}">${r.nombre}</option>`).join('');
+        }
+    }
 };
 
 window.guardarRetiro = async () => {
@@ -819,6 +829,7 @@ window.guardarRetiro = async () => {
         pedido_por: (document.getElementById('ret_pedido_por')?.value || NOMBRE_SUCURSAL).trim().toUpperCase(),
         sucursal: NOMBRE_SUCURSAL,
         bultos: parseInt(document.getElementById('ret_bultos')?.value || 1) || 1,
+        asignado_a: (document.getElementById('ret_repartidor')?.value || '').trim(),
         observaciones: (document.getElementById('ret_observaciones')?.value || '').trim(),
         estado: 'pendiente',
         fecha: new Date().toLocaleDateString('es-AR'),
@@ -837,6 +848,8 @@ window.guardarRetiro = async () => {
         if (otra) otra.style.display = 'none';
         const bul = document.getElementById('ret_bultos');
         if (bul) bul.value = 1;
+        const selRep = document.getElementById('ret_repartidor');
+        if (selRep) selRep.value = '';
 
         window.toggleFormRetiro();
         alert(`✅ Retiro ${numRetiro} guardado.`);
@@ -908,6 +921,14 @@ window.marcarRetiroRealizado = async (firebaseID) => {
     }
 };
 
+window.asignarRepartidorRetiro = async (firebaseID, repartidor) => {
+    try {
+        await update(ref(db, `moulin/retiros/${firebaseID}`), { asignado_a: repartidor });
+    } catch (e) {
+        console.error("Error al asignar repartidor:", e);
+    }
+};
+
 window.renderRetiros = () => {
     const cont = document.getElementById('listaRetiros');
     if (!cont) return;
@@ -919,7 +940,7 @@ window.renderRetiros = () => {
         if (!puedeVerRetiro(r)) return false;
         if (estFiltro !== 'todos' && r.estado !== estFiltro) return false;
         if (busq) {
-            const texto = `${r.num_retiro || ''} ${r.cliente || ''} ${r.localidad || ''} ${r.pedido_por || ''}`.toLowerCase();
+            const texto = `${r.num_retiro || ''} ${r.cliente || ''} ${r.localidad || ''} ${r.pedido_por || ''} ${r.asignado_a || ''}`.toLowerCase();
             if (!texto.includes(busq)) return false;
         }
         return true;
@@ -934,7 +955,7 @@ window.renderRetiros = () => {
     }
 
     cont.innerHTML = `<table class="tabla-items">
-        <thead><tr style="background:#eee;"><th>N° Retiro</th><th>Fecha</th><th>Cliente / Dir</th><th>Localidad</th><th>Pedido por</th><th>Bultos</th><th>Estado</th><th>Acciones</th></tr></thead>
+        <thead><tr style="background:#eee;"><th>N° Retiro</th><th>Fecha</th><th>Cliente / Dir</th><th>Localidad</th><th>Pedido por</th><th>Bultos</th><th>Repartidor</th><th>Estado</th><th>Acciones</th></tr></thead>
         <tbody>${lista.map(r => `
             <tr>
                 <td><b>${r.num_retiro || ''}</b></td>
@@ -943,6 +964,12 @@ window.renderRetiros = () => {
                 <td>${r.localidad || ''}</td>
                 <td>${r.pedido_por || ''}</td>
                 <td>${r.bultos || 1}</td>
+                <td>
+                    <select onchange="asignarRepartidorRetiro('${r.firebaseID}', this.value)" style="font-size:11px; padding:4px; border-radius:4px; border:1px solid #6b46c1;">
+                        <option value="">-- Sin asignar --</option>
+                        ${window.repartidoresGlobal.filter(rep => rep.activo !== false && !rep.eliminado).map(rep => `<option value="${rep.nombre}" ${r.asignado_a === rep.nombre ? 'selected' : ''}>${rep.nombre}</option>`).join('')}
+                    </select>
+                </td>
                 <td>${r.estado === 'realizado' ? '<span style="color:green; font-weight:bold;">✅ Realizado</span>' : '<span style="color:#d97706; font-weight:bold;">⏳ Pendiente</span>'}</td>
                 <td>
                     ${r.estado === 'pendiente' ? `
@@ -959,13 +986,12 @@ window.exportarRetirosExcel = () => {
     const lista = window.retirosGlobal.filter(r => puedeVerRetiro(r));
     if (!lista.length) return alert("No hay retiros para exportar.");
     const wb = XLSX.utils.book_new();
-    const wsData = [['N° Retiro', 'Fecha', 'Cliente', 'Dirección', 'Teléfono', 'Localidad', 'Pedido Por', 'Bultos', 'Estado']];
-    lista.forEach(r => wsData.push([r.num_retiro, r.fecha, r.cliente, r.direccion, r.telefono, r.localidad, r.pedido_por, r.bultos, r.estado]));
+    const wsData = [['N° Retiro', 'Fecha', 'Cliente', 'Dirección', 'Teléfono', 'Localidad', 'Pedido Por', 'Bultos', 'Repartidor', 'Estado']];
+    lista.forEach(r => wsData.push([r.num_retiro, r.fecha, r.cliente, r.direccion, r.telefono, r.localidad, r.pedido_por, r.bultos, r.asignado_a || '', r.estado]));
     const ws = XLSX.utils.aoa_to_sheet(wsData);
     XLSX.utils.book_append_sheet(wb, ws, "Retiros");
     XLSX.writeFile(wb, `Retiros_${new Date().toISOString().split('T')[0]}.xlsx`);
 };
-
 // ============================================
 // TAB 3: GESTIÓN DE REPARTIDORES
 // ============================================
