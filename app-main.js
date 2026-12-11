@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js";
-import { getDatabase, ref, set, onValue, update } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js";
+import { getDatabase, ref, set, onValue, update, push } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js";
 
 // ============================================
 // CONFIGURACIÓN FIREBASE
@@ -42,11 +42,13 @@ window.clientesGlobal = [];
 window.retirosGlobal = [];
 window.repartidoresGlobal = [];
 window.planillasGlobal = [];
+window.pagosCtaCteGlobal = [];
 window.filtroEstadoActual = 'todos';
 window.datosParaExcel = [];
+window.retiroAsociadoActual = null;
 let proximoNumero = 1001;
 let proximoRetiro = 1;
-let retiroAsociadoActual = null;
+let clienteExportarActual = null;
 
 // ============================================
 // TABS
@@ -55,7 +57,13 @@ document.querySelectorAll('.nav-tabs button').forEach(btn => {
     btn.onclick = () => {
         document.querySelectorAll('.nav-tabs button, .tab-content').forEach(el => el.classList.remove('active'));
         btn.classList.add('active');
-        document.getElementById(btn.getAttribute('data-tab')).classList.add('active');
+        const tabId = btn.getAttribute('data-tab');
+        const tabEl = document.getElementById(tabId);
+        if (tabEl) tabEl.classList.add('active');
+
+        if (tabId === 'tab-retiros') window.renderRetiros();
+        if (tabId === 'tab-repartidores') window.renderRepartidores();
+        if (tabId === 'tab-ctacte') window.renderTablaClientes();
     };
 });
 
@@ -87,6 +95,9 @@ onValue(ref(db, 'moulin/guias'), (snapshot) => {
 
         window.actualizarFiltroLocalidades();
         window.renderHistorial();
+        if (document.getElementById('tab-ctacte')?.classList.contains('active')) {
+            window.renderTablaClientes();
+        }
     } catch (e) {
         console.error("Error en listener guías:", e);
     }
@@ -102,33 +113,45 @@ onValue(ref(db, 'moulin/planillas'), (snapshot) => {
 onValue(ref(db, 'moulin/clientes'), (snapshot) => {
     const data = snapshot.val();
     window.clientesGlobal = data ? Object.entries(data).map(([key, val]) => ({
+        key,
         nombre: (val.nombre || val.n || key.replace(/_/g, ' ')).toUpperCase().trim(),
         direccion: val.direccion || val.d || '',
         localidad: val.localidad || val.l || '',
         telefono: val.telefono || val.t || '',
-        cbu: val.cbu || val.alias || ''
+        cbu: val.cbu || val.alias || '',
+        ultimoCierre: val.ultimoCierre || '-',
+        saldoAnterior: Number(val.saldoAnterior || 0)
     })) : [];
 
+    const optionsHTML = window.clientesGlobal
+        .filter(c => c.nombre)
+        .map(c => `<option value="${c.nombre}">`)
+        .join('');
+
     const listaDL = document.getElementById('lista_clientes');
-    if (listaDL) {
-        listaDL.innerHTML = window.clientesGlobal
-            .filter(c => c.nombre)
-            .map(c => `<option value="${c.nombre}">`)
-            .join('');
-    }
+    if (listaDL) listaDL.innerHTML = optionsHTML;
+
+    const listaCtaCte = document.getElementById('lista_clientes_ctacte');
+    if (listaCtaCte) listaCtaCte.innerHTML = optionsHTML;
 
     const badge = document.getElementById('badge-clientes');
     if (badge) badge.innerText = window.clientesGlobal.length;
 
-    if (typeof renderTablaClientes === 'function') {
-        renderTablaClientes();
-    }
+    window.renderTablaClientes();
 });
 
 // --- REPARTIDORES ---
 onValue(ref(db, 'moulin/repartidores'), (snapshot) => {
     const data = snapshot.val();
-    window.repartidoresGlobal = data ? Object.entries(data).map(([id, val]) => ({ ...val, firebaseID: id })) : [];
+    window.repartidoresGlobal = data
+        ? Object.entries(data).map(([id, val]) => ({ ...val, firebaseID: id }))
+        : [];
+
+    const visibles = window.repartidoresGlobal.filter(r => !r.eliminado && puedeVerRepartidor(r));
+    const badgeRep = document.getElementById('badge-repartidores');
+    if (badgeRep) badgeRep.innerText = visibles.length;
+
+    window.renderRepartidores();
     window.renderHistorial();
 });
 
@@ -136,7 +159,7 @@ onValue(ref(db, 'moulin/repartidores'), (snapshot) => {
 onValue(ref(db, 'moulin/retiros'), (snapshot) => {
     const data = snapshot.val();
     window.retirosGlobal = data
-        ? Object.entries(data).map(([id, val]) => ({ ...val, firebaseID: id }))
+        ? Object.entries(data).map(([id, val]) => ({ ...val, firebaseID: id })).reverse()
         : [];
 
     const numsRetiro = window.retirosGlobal
@@ -157,14 +180,29 @@ onValue(ref(db, 'moulin/retiros'), (snapshot) => {
         badge.style.display = pendientesVisibles.length > 0 ? "inline-block" : "none";
     }
 
-    if (typeof renderRetiros === 'function') renderRetiros();
+    window.renderRetiros();
+});
+
+// --- PAGOS CTA CTE ---
+onValue(ref(db, 'moulin/ctacte_pagos'), (snapshot) => {
+    const data = snapshot.val();
+    window.pagosCtaCteGlobal = data
+        ? Object.entries(data).map(([id, val]) => ({ ...val, firebaseID: id }))
+        : [];
+    window.renderTablaClientes();
 });
 
 function puedeVerRetiro(r) {
     if (ES_ADMIN) return true;
     const localidad = (r.localidad || '').toUpperCase();
     const pedidoPor = (r.pedido_por || '').toUpperCase();
-    return localidad === NOMBRE_SUCURSAL || pedidoPor === NOMBRE_SUCURSAL;
+    const sucursal = (r.sucursal || '').toUpperCase();
+    return localidad === NOMBRE_SUCURSAL || pedidoPor === NOMBRE_SUCURSAL || sucursal === NOMBRE_SUCURSAL;
+}
+
+function puedeVerRepartidor(r) {
+    if (ES_ADMIN) return true;
+    return (r.sucursal || 'RECON').toUpperCase() === NOMBRE_SUCURSAL;
 }
 
 // ============================================
@@ -173,24 +211,29 @@ function puedeVerRetiro(r) {
 window.completarCliente = (tipo) => {
     const inputElem = document.getElementById(`${tipo}_n`);
     if (!inputElem) return;
-    
+
     const valorBuscado = inputElem.value.trim().toLowerCase();
-    
+
     if (!valorBuscado) {
-        document.getElementById(`${tipo}_d`).value = '';
-        document.getElementById(`${tipo}_t`).value = '';
-        document.getElementById(`${tipo}_cbu`).value = '';
+        const dirEl = document.getElementById(`${tipo}_d`);
+        const telEl = document.getElementById(`${tipo}_t`);
+        const cbuEl = document.getElementById(`${tipo}_cbu`);
+        if (dirEl) dirEl.value = '';
+        if (telEl) telEl.value = '';
+        if (cbuEl) cbuEl.value = '';
         return;
     }
 
-    const cliente = window.clientesGlobal.find(c => {
-        const nombreC = (c.nombre || '').trim().toLowerCase();
-        return nombreC === valorBuscado;
-    });
+    const cliente = window.clientesGlobal.find(c => (c.nombre || '').trim().toLowerCase() === valorBuscado);
 
     if (cliente) {
-        document.getElementById(`${tipo}_d`).value = cliente.direccion || '';
-        
+        const dirEl = document.getElementById(`${tipo}_d`);
+        const telEl = document.getElementById(`${tipo}_t`);
+        const cbuEl = document.getElementById(`${tipo}_cbu`);
+        if (dirEl) dirEl.value = cliente.direccion || '';
+        if (telEl) telEl.value = cliente.telefono || '';
+        if (cbuEl) cbuEl.value = cliente.cbu || '';
+
         const selectLoc = document.getElementById(`select_${tipo}_l`);
         const locVal = cliente.localidad || '';
         if (selectLoc && locVal) {
@@ -204,19 +247,13 @@ window.completarCliente = (tipo) => {
             }
             if (!encontrada) {
                 selectLoc.value = 'OTRA';
-                if (typeof window.gestionarOtraLocalidad === 'function') {
-                    window.gestionarOtraLocalidad(tipo);
-                }
+                window.gestionarOtraLocalidad(tipo);
                 const inputOtra = document.getElementById(`${tipo}_l_otra`);
                 if (inputOtra) inputOtra.value = locVal;
+            } else {
+                window.gestionarOtraLocalidad(tipo);
             }
-        } else {
-            const inputLoc = document.getElementById(`${tipo}_l`);
-            if (inputLoc) inputLoc.value = locVal;
         }
-
-        document.getElementById(`${tipo}_t`).value = cliente.telefono || '';
-        document.getElementById(`${tipo}_cbu`).value = cliente.cbu || '';
     }
 };
 
@@ -225,7 +262,7 @@ window.completarCliente = (tipo) => {
 // ============================================
 window.gestionarOtraLocalidad = (tipo) => {
     let selectId, inputOtraId, inputHiddenId;
-    
+
     if (tipo === 'r') {
         selectId = 'select_r_l';
         inputOtraId = 'r_l_otra';
@@ -239,16 +276,16 @@ window.gestionarOtraLocalidad = (tipo) => {
         inputOtraId = 'ret_localidad_otra';
         inputHiddenId = 'ret_localidad';
     }
-    
+
     const select = document.getElementById(selectId);
     const inputOtra = document.getElementById(inputOtraId);
     const inputHidden = document.getElementById(inputHiddenId);
-    
+
     if (!select || !inputOtra || !inputHidden) return;
 
     if (select.value === 'OTRA') {
         inputOtra.style.display = 'block';
-        inputHidden.value = '';
+        inputHidden.value = inputOtra.value;
     } else {
         inputOtra.style.display = 'none';
         inputOtra.value = '';
@@ -277,7 +314,7 @@ window.actualizarFiltroLocalidades = function () {
 // ============================================
 // TABLA DE ÍTEMS (BULTOS, PRECIOS Y TOTALES)
 // ============================================
-window.agregarFila = function() {
+window.agregarFila = function () {
     const cuerpoItems = document.getElementById('cuerpoItems');
     if (!cuerpoItems) return;
     const tr = document.createElement('tr');
@@ -291,20 +328,20 @@ window.agregarFila = function() {
         <td><input type="number" class="i-decl" value="0" min="0" oninput="calcularTotales()"></td>
         <td><button type="button" onclick="this.parentElement.parentElement.remove(); calcularTotales();" style="background:#e53e3e; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer;">✕</button></td>`;
     cuerpoItems.appendChild(tr);
-    calcularTotales();
+    window.calcularTotales();
 };
 
 window.actualizarPrecioXDefecto = (inputTipo) => {
     inputTipo.closest('tr').querySelector('.i-unit').value = PRECIOS_BASE[inputTipo.value] || 0;
-    calcularTotales();
+    window.calcularTotales();
 };
 
 window.calcularTotales = function () {
     let flete = 0, vdecl = 0, cant_t = 0;
     document.querySelectorAll('#cuerpoItems tr').forEach(r => {
-        const c = parseFloat(r.querySelector('.i-cant').value) || 0;
-        flete += c * (parseFloat(r.querySelector('.i-unit').value) || 0);
-        vdecl += parseFloat(r.querySelector('.i-decl').value) || 0;
+        const c = parseFloat(r.querySelector('.i-cant')?.value) || 0;
+        flete += c * (parseFloat(r.querySelector('.i-unit')?.value) || 0);
+        vdecl += parseFloat(r.querySelector('.i-decl')?.value) || 0;
         cant_t += c;
     });
     const pSeg = parseFloat(document.getElementById('p_seg')?.value || 0.8);
@@ -312,46 +349,41 @@ window.calcularTotales = function () {
     const total = flete + seg;
     const txt = document.getElementById('total_txt');
     if (txt) {
-        txt.innerHTML = `<small style="font-size:12px; color:#ccc;">Bultos: ${cant_t} | Flete: $${flete.toLocaleString('es-AR')} | Seg: $${seg.toFixed(2)}</small><br>TOTAL: $ ${total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`;
+        txt.innerHTML = `<small style="font-size:12px; color:#555;">Bultos: ${cant_t} | Flete: $${flete.toLocaleString('es-AR')} | Seg: $${seg.toFixed(2)}</small><br>TOTAL: $ ${total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`;
     }
     return { flete, seg, total, v_decl: vdecl, cant_t };
 };
 
-// Enlaces iniciales y eventos al cargar el DOM
 document.addEventListener("DOMContentLoaded", () => {
     const cuerpoItems = document.getElementById('cuerpoItems');
     if (cuerpoItems && cuerpoItems.children.length === 0) {
-        agregarFila();
+        window.agregarFila();
     }
 
-    // Vincular botón de agregar bulto (por ID 'add-item' que está en tu HTML)
-    const btnAgregar = document.getElementById('add-item') || document.querySelector('button[onclick*="agregarFila"]');
-    if (btnAgregar) {
-        btnAgregar.onclick = (e) => {
-            e.preventDefault();
-            window.agregarFila();
-        };
-    }
+    const infoSuc = document.getElementById('info-sucursal-rep');
+    if (infoSuc) infoSuc.innerText = NOMBRE_SUCURSAL;
 
-    // Eventos de autocompletado en clientes (blur / change)
+    const selSucRep = document.getElementById('rep_sucursal');
+    if (selSucRep) selSucRep.value = PREFIJO;
+
     ['r', 'd'].forEach(tipo => {
         const inputNombre = document.getElementById(`${tipo}_n`);
         if (inputNombre) {
-            inputNombre.addEventListener('change', () => completarCliente(tipo));
-            inputNombre.addEventListener('blur', () => completarCliente(tipo));
+            inputNombre.addEventListener('change', () => window.completarCliente(tipo));
+            inputNombre.addEventListener('blur', () => window.completarCliente(tipo));
         }
     });
 });
 
 // ============================================
-// LIMPIAR FORMULARIO
+// LIMPIAR FORMULARIO DE GUÍA
 // ============================================
 window.limpiarFormulario = function () {
     ['r_n', 'r_t', 'r_d', 'r_l', 'r_cbu', 'd_n', 'd_t', 'd_d', 'd_l', 'd_cbu', 'cr_monto'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
-    
+
     ['select_r_l', 'select_d_l'].forEach(id => {
         const sel = document.getElementById(id);
         if (sel) sel.selectedIndex = 0;
@@ -361,16 +393,12 @@ window.limpiarFormulario = function () {
         const otra = document.getElementById(id);
         if (otra) otra.style.display = 'none';
     });
-    
+
     const cuerpoItems = document.getElementById('cuerpoItems');
     if (cuerpoItems) cuerpoItems.innerHTML = '';
-    
-    window.retiroAsociadoActual = null;
-    
-    const avisoRetiro = document.getElementById('aviso-retiro');
-    if (avisoRetiro) avisoRetiro.style.display = 'none';
-    
-    agregarFila();
+
+    window.cancelarRetiroAsociado();
+    window.agregarFila();
 };
 
 // ============================================
@@ -394,7 +422,7 @@ if (btnEmitir) {
         if (r_l_select === 'OTRA' && !r_l_final) return alert("⚠️ Ingresá la localidad del remitente en el campo 'OTRA'.");
         if (d_l_select === 'OTRA' && !d_l_final) return alert("⚠️ Ingresá la localidad del destinatario en el campo 'OTRA'.");
 
-        const tot = calcularTotales();
+        const tot = window.calcularTotales();
         if (tot.cant_t === 0) return alert("⚠️ Debes agregar al menos un bulto.");
 
         const idU = Date.now();
@@ -417,11 +445,13 @@ if (btnEmitir) {
             p_seg_aplicado: document.getElementById('p_seg').value,
             estado: 'recibido',
             emisor: NOMBRE_OP,
-            planillado: false, 
-            retiro_asociado: retiroAsociadoActual || '',
+            planillado: false,
+            retiro_asociado: window.retiroAsociadoActual || '',
             items: Array.from(document.querySelectorAll('#cuerpoItems tr')).map(tr => ({
-                c: tr.querySelector('.i-cant').value, t: tr.querySelector('.i-tipo').value,
-                d: tr.querySelector('.i-det').value, u: tr.querySelector('.i-unit').value,
+                c: tr.querySelector('.i-cant').value,
+                t: tr.querySelector('.i-tipo').value,
+                d: tr.querySelector('.i-det').value,
+                u: tr.querySelector('.i-unit').value,
                 vd: tr.querySelector('.i-decl').value
             }))
         };
@@ -432,12 +462,15 @@ if (btnEmitir) {
             const guardarClienteForzado = async (nombre, dir, loc, tel, cbu) => {
                 if (!nombre || !nombre.trim()) return;
                 const key = nombre.trim().toUpperCase().replace(/[.#$/[\]]/g, "_");
+                const existente = window.clientesGlobal.find(c => c.key === key);
                 await set(ref(db, `moulin/clientes/${key}`), {
                     nombre: nombre.trim().toUpperCase(),
                     direccion: dir || '',
                     localidad: loc || '',
                     telefono: tel || '',
                     cbu: cbu || '',
+                    ultimoCierre: existente?.ultimoCierre || '-',
+                    saldoAnterior: existente?.saldoAnterior || 0,
                     ultimaActualizacion: Date.now()
                 });
             };
@@ -445,8 +478,8 @@ if (btnEmitir) {
             await guardarClienteForzado(r_n, document.getElementById('r_d').value, r_l_final, document.getElementById('r_t').value, document.getElementById('r_cbu').value);
             await guardarClienteForzado(d_n, document.getElementById('d_d').value, d_l_final, document.getElementById('d_t').value, document.getElementById('d_cbu').value);
 
-            if (retiroAsociadoActual) {
-                const retiro = window.retirosGlobal.find(r => r.num_retiro === retiroAsociadoActual);
+            if (window.retiroAsociadoActual) {
+                const retiro = window.retirosGlobal.find(r => r.num_retiro === window.retiroAsociadoActual);
                 if (retiro) {
                     await update(ref(db, `moulin/retiros/${retiro.firebaseID}`), {
                         estado: 'realizado',
@@ -458,7 +491,7 @@ if (btnEmitir) {
             }
 
             imprimir(guia);
-            limpiarFormulario();
+            window.limpiarFormulario();
             proximoNumero++;
         } catch (e) {
             console.error("❌ ERROR CRÍTICO AL GUARDAR:", e);
@@ -472,7 +505,7 @@ if (btnEmitir) {
 // ============================================
 window.confirmarCierrePlanilla = () => {
     const pendientes = window.historialGlobal.filter(g => !g.planillado);
-    
+
     if (pendientes.length === 0) {
         return alert("⚠️ No hay guías pendientes de planillado para cerrar en este momento.");
     }
@@ -580,7 +613,7 @@ window.imprimirPlanillaLote = (planilla, guiasLote) => {
 // ============================================
 // IMPRESIÓN DE GUÍA INDIVIDUAL
 // ============================================
-window.reimprimir = function(numGuia) {
+window.reimprimir = function (numGuia) {
     const g = window.historialGlobal.find(item => item.num === numGuia);
     if (!g) return alert("⚠️ Guía no encontrada.");
     imprimir(g);
@@ -653,12 +686,15 @@ function imprimir(g) {
             </div>
         </div>`;
 
-    document.getElementById('seccion-impresion').innerHTML = html;
-    setTimeout(() => {
-        const qrEl = document.getElementById("qr_etiqueta");
-        if (qrEl && typeof QRCode !== 'undefined') new QRCode(qrEl, { text: g.num, width: 70, height: 70 });
-        window.print();
-    }, 300);
+    const secImp = document.getElementById('seccion-impresion');
+    if (secImp) {
+        secImp.innerHTML = html;
+        setTimeout(() => {
+            const qrEl = document.getElementById("qr_etiqueta");
+            if (qrEl && typeof QRCode !== 'undefined') new QRCode(qrEl, { text: g.num, width: 70, height: 70 });
+            window.print();
+        }, 300);
+    }
 }
 
 // ============================================
@@ -667,8 +703,8 @@ function imprimir(g) {
 window.cambiarFiltroEstado = (est, btn) => {
     window.filtroEstadoActual = est;
     document.querySelectorAll('.btn-f').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    renderHistorial();
+    if (btn) btn.classList.add('active');
+    window.renderHistorial();
 };
 
 window.asignarRepartidor = async (firebaseID, repartidor) => {
@@ -697,7 +733,7 @@ window.renderHistorial = () => {
     const filtrados = window.historialGlobal.filter(g => {
         const sucPermitida = ES_ADMIN || (PREFIJO === "RECON" ? (g.num?.startsWith("RECON") || g.num?.startsWith("REC")) : g.num?.startsWith(PREFIJO));
         const est = (window.filtroEstadoActual === 'todos' || g.estado === window.filtroEstadoActual);
-        
+
         let cumpleLocalidad = true;
         if (locElegida !== "TODAS") {
             const esDestino = g.d_l && g.d_l.toUpperCase().includes(locElegida);
@@ -718,7 +754,7 @@ window.renderHistorial = () => {
             }
         }
         const b = (g.num || '').toLowerCase().includes(busq) || (g.r_n || '').toLowerCase().includes(busq) || (g.d_n || '').toLowerCase().includes(busq) || (g.retiro_asociado || '').toLowerCase().includes(busq);
-        
+
         return sucPermitida && est && cumpleLocalidad && fec && b;
     });
 
@@ -753,7 +789,424 @@ window.renderHistorial = () => {
 };
 
 // ============================================
-// EXCEL
+// TAB 2: GESTIÓN DE RETIROS
+// ============================================
+window.toggleFormRetiro = () => {
+    const cont = document.getElementById('form-retiro-container');
+    if (!cont) return;
+    cont.style.display = (cont.style.display === 'none' || !cont.style.display) ? 'block' : 'none';
+};
+
+window.guardarRetiro = async () => {
+    const cliente = (document.getElementById('ret_cliente')?.value || '').trim();
+    const selLoc = document.getElementById('select_ret_localidad')?.value || '';
+    const localidad = selLoc === 'OTRA'
+        ? (document.getElementById('ret_localidad_otra')?.value || '').trim()
+        : selLoc;
+
+    if (!cliente) return alert("⚠️ Ingresá el nombre del local o persona.");
+    if (!localidad) return alert("⚠️ Seleccioná o escribí la localidad del retiro.");
+
+    const numRetiro = `RET-${NOMBRE_SUCURSAL}-${String(proximoRetiro).padStart(4, '0')}`;
+    const idRet = Date.now();
+
+    const retiro = {
+        num_retiro: numRetiro,
+        cliente: cliente.toUpperCase(),
+        direccion: (document.getElementById('ret_direccion')?.value || '').trim(),
+        telefono: (document.getElementById('ret_telefono')?.value || '').trim(),
+        localidad,
+        pedido_por: (document.getElementById('ret_pedido_por')?.value || NOMBRE_SUCURSAL).trim().toUpperCase(),
+        sucursal: NOMBRE_SUCURSAL,
+        bultos: parseInt(document.getElementById('ret_bultos')?.value || 1) || 1,
+        observaciones: (document.getElementById('ret_observaciones')?.value || '').trim(),
+        estado: 'pendiente',
+        fecha: new Date().toLocaleDateString('es-AR'),
+        creadoPor: NOMBRE_OP
+    };
+
+    try {
+        await set(ref(db, `moulin/retiros/${idRet}`), retiro);
+        ['ret_cliente', 'ret_direccion', 'ret_telefono', 'ret_localidad_otra', 'ret_pedido_por', 'ret_observaciones'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+        const sel = document.getElementById('select_ret_localidad');
+        if (sel) sel.selectedIndex = 0;
+        const otra = document.getElementById('ret_localidad_otra');
+        if (otra) otra.style.display = 'none';
+        const bul = document.getElementById('ret_bultos');
+        if (bul) bul.value = 1;
+
+        window.toggleFormRetiro();
+        alert(`✅ Retiro ${numRetiro} guardado.`);
+    } catch (e) {
+        console.error("Error al guardar retiro:", e);
+        alert("❌ Error al guardar retiro.");
+    }
+};
+
+window.generarGuiaDesdeRetiro = (numRetiro) => {
+    const r = window.retirosGlobal.find(item => item.num_retiro === numRetiro);
+    if (!r) return;
+
+    document.querySelectorAll('.nav-tabs button, .tab-content').forEach(el => el.classList.remove('active'));
+    document.getElementById('btn-guia')?.classList.add('active');
+    document.getElementById('tab-guia')?.classList.add('active');
+
+    window.retiroAsociadoActual = r.num_retiro;
+    const aviso = document.getElementById('aviso-retiro');
+    const avisoNum = document.getElementById('retiro-asociado-num');
+    if (aviso && avisoNum) {
+        avisoNum.innerText = r.num_retiro;
+        aviso.style.display = 'block';
+    }
+
+    const rn = document.getElementById('r_n');
+    const rd = document.getElementById('r_d');
+    const rt = document.getElementById('r_t');
+    if (rn) rn.value = r.cliente || '';
+    if (rd) rd.value = r.direccion || '';
+    if (rt) rt.value = r.telefono || '';
+
+    const selLoc = document.getElementById('select_r_l');
+    if (selLoc && r.localidad) {
+        let found = false;
+        for (let opt of selLoc.options) {
+            if (opt.value.toUpperCase() === r.localidad.toUpperCase()) {
+                selLoc.value = opt.value;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            selLoc.value = 'OTRA';
+            window.gestionarOtraLocalidad('r');
+            const otra = document.getElementById('r_l_otra');
+            if (otra) otra.value = r.localidad;
+        } else {
+            window.gestionarOtraLocalidad('r');
+        }
+    }
+};
+
+window.cancelarRetiroAsociado = () => {
+    window.retiroAsociadoActual = null;
+    const aviso = document.getElementById('aviso-retiro');
+    if (aviso) aviso.style.display = 'none';
+};
+
+window.marcarRetiroRealizado = async (firebaseID) => {
+    try {
+        await update(ref(db, `moulin/retiros/${firebaseID}`), {
+            estado: 'realizado',
+            realizadoPor: NOMBRE_OP,
+            fechaRealizado: new Date().toLocaleDateString('es-AR')
+        });
+    } catch (e) {
+        console.error("Error al marcar retiro:", e);
+    }
+};
+
+window.renderRetiros = () => {
+    const cont = document.getElementById('listaRetiros');
+    if (!cont) return;
+
+    const estFiltro = document.getElementById('filtro_ret_estado')?.value || 'pendiente';
+    const busq = (document.getElementById('busq_retiro')?.value || '').toLowerCase();
+
+    const lista = window.retirosGlobal.filter(r => {
+        if (!puedeVerRetiro(r)) return false;
+        if (estFiltro !== 'todos' && r.estado !== estFiltro) return false;
+        if (busq) {
+            const texto = `${r.num_retiro || ''} ${r.cliente || ''} ${r.localidad || ''} ${r.pedido_por || ''}`.toLowerCase();
+            if (!texto.includes(busq)) return false;
+        }
+        return true;
+    });
+
+    const spanCont = document.getElementById('contador-retiros');
+    if (spanCont) spanCont.innerText = `Mostrando ${lista.length} retiro(s)`;
+
+    if (lista.length === 0) {
+        cont.innerHTML = `<p style="color:#666; padding:15px;">No hay retiros para mostrar con este filtro.</p>`;
+        return;
+    }
+
+    cont.innerHTML = `<table class="tabla-items">
+        <thead><tr style="background:#eee;"><th>N° Retiro</th><th>Fecha</th><th>Cliente / Dir</th><th>Localidad</th><th>Pedido por</th><th>Bultos</th><th>Estado</th><th>Acciones</th></tr></thead>
+        <tbody>${lista.map(r => `
+            <tr>
+                <td><b>${r.num_retiro || ''}</b></td>
+                <td>${r.fecha || ''}</td>
+                <td><b>${r.cliente || ''}</b><br><small>${r.direccion || ''} ${r.telefono ? '• ' + r.telefono : ''}</small></td>
+                <td>${r.localidad || ''}</td>
+                <td>${r.pedido_por || ''}</td>
+                <td>${r.bultos || 1}</td>
+                <td>${r.estado === 'realizado' ? '<span style="color:green; font-weight:bold;">✅ Realizado</span>' : '<span style="color:#d97706; font-weight:bold;">⏳ Pendiente</span>'}</td>
+                <td>
+                    ${r.estado === 'pendiente' ? `
+                        <button type="button" onclick="generarGuiaDesdeRetiro('${r.num_retiro}')" style="background:#2b6cb0; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">📦 A Guía</button>
+                        <button type="button" onclick="marcarRetiroRealizado('${r.firebaseID}')" style="background:#1d6f42; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">✓ Listo</button>
+                    ` : `<small>${r.guiaAsociada || r.fechaRealizado || ''}</small>`}
+                </td>
+            </tr>
+        `).join('')}</tbody>
+    </table>`;
+};
+
+window.exportarRetirosExcel = () => {
+    const lista = window.retirosGlobal.filter(r => puedeVerRetiro(r));
+    if (!lista.length) return alert("No hay retiros para exportar.");
+    const wb = XLSX.utils.book_new();
+    const wsData = [['N° Retiro', 'Fecha', 'Cliente', 'Dirección', 'Teléfono', 'Localidad', 'Pedido Por', 'Bultos', 'Estado']];
+    lista.forEach(r => wsData.push([r.num_retiro, r.fecha, r.cliente, r.direccion, r.telefono, r.localidad, r.pedido_por, r.bultos, r.estado]));
+    const ws = XLSX.utils.aoa_to_sheet(wsData);
+    XLSX.utils.book_append_sheet(wb, ws, "Retiros");
+    XLSX.writeFile(wb, `Retiros_${new Date().toISOString().split('T')[0]}.xlsx`);
+};
+
+// ============================================
+// TAB 3: GESTIÓN DE REPARTIDORES
+// ============================================
+window.toggleFormRepartidor = (limpiar = true) => {
+    const cont = document.getElementById('form-repartidor-container');
+    if (!cont) return;
+    const abrir = (cont.style.display === 'none' || !cont.style.display);
+    cont.style.display = abrir ? 'block' : 'none';
+    if (abrir && limpiar) {
+        document.getElementById('form-rep-titulo').innerText = 'Nuevo Repartidor';
+        document.getElementById('rep_editando_id').value = '';
+        ['rep_nombre', 'rep_telefono', 'rep_vehiculo', 'rep_pin'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+        const act = document.getElementById('rep_activo');
+        if (act) act.value = 'true';
+    }
+};
+
+window.guardarRepartidor = async () => {
+    const nombre = (document.getElementById('rep_nombre')?.value || '').trim().toUpperCase();
+    const pin = (document.getElementById('rep_pin')?.value || '').trim();
+    if (!nombre) return alert("⚠️ Ingresá el nombre del repartidor.");
+    if (!/^\d{4}$/.test(pin)) return alert("⚠️ El PIN debe tener exactamente 4 dígitos numéricos.");
+
+    const editId = document.getElementById('rep_editando_id')?.value || '';
+    const idRep = editId || String(Date.now());
+
+    const datos = {
+        nombre,
+        telefono: (document.getElementById('rep_telefono')?.value || '').trim(),
+        vehiculo: (document.getElementById('rep_vehiculo')?.value || '').trim(),
+        sucursal: NOMBRE_SUCURSAL,
+        pin,
+        activo: document.getElementById('rep_activo')?.value === 'true',
+        eliminado: false
+    };
+
+    try {
+        await set(ref(db, `moulin/repartidores/${idRep}`), datos);
+        window.toggleFormRepartidor(true);
+        alert("✅ Repartidor guardado.");
+    } catch (e) {
+        console.error("Error al guardar repartidor:", e);
+        alert("❌ Error al guardar repartidor.");
+    }
+};
+
+window.editarRepartidor = (firebaseID) => {
+    const r = window.repartidoresGlobal.find(item => item.firebaseID === firebaseID);
+    if (!r) return;
+    window.toggleFormRepartidor(false);
+    document.getElementById('form-rep-titulo').innerText = 'Editar Repartidor';
+    document.getElementById('rep_editando_id').value = r.firebaseID;
+    document.getElementById('rep_nombre').value = r.nombre || '';
+    document.getElementById('rep_telefono').value = r.telefono || '';
+    document.getElementById('rep_vehiculo').value = r.vehiculo || '';
+    document.getElementById('rep_pin').value = r.pin || '';
+    document.getElementById('rep_activo').value = String(r.activo !== false);
+};
+
+window.renderRepartidores = () => {
+    const cont = document.getElementById('listaRepartidores');
+    const stats = document.getElementById('stats-repartidores');
+    if (!cont) return;
+
+    const lista = window.repartidoresGlobal.filter(r => !r.eliminado && puedeVerRepartidor(r));
+    const activos = lista.filter(r => r.activo !== false).length;
+
+    if (stats) {
+        stats.innerHTML = `
+            <div class="caja" style="margin:0; text-align:center;"><b>Total</b><br><span style="font-size:20px;">${lista.length}</span></div>
+            <div class="caja" style="margin:0; text-align:center;"><b>Activos</b><br><span style="font-size:20px; color:green;">${activos}</span></div>
+            <div class="caja" style="margin:0; text-align:center;"><b>Inactivos</b><br><span style="font-size:20px; color:#c53030;">${lista.length - activos}</span></div>
+        `;
+    }
+
+    if (lista.length === 0) {
+        cont.innerHTML = `<p style="color:#666;">No hay repartidores cargados para ${NOMBRE_SUCURSAL}.</p>`;
+        return;
+    }
+
+    cont.innerHTML = `<table class="tabla-items">
+        <thead><tr style="background:#eee;"><th>Nombre</th><th>Teléfono</th><th>Vehículo</th><th>PIN</th><th>Estado</th><th>Acciones</th></tr></thead>
+        <tbody>${lista.map(r => `
+            <tr>
+                <td><b>${r.nombre || ''}</b></td>
+                <td>${r.telefono || '-'}</td>
+                <td>${r.vehiculo || '-'}</td>
+                <td><code>${r.pin || '----'}</code></td>
+                <td>${r.activo !== false ? '✅ Activo' : '❌ Inactivo'}</td>
+                <td><button type="button" onclick="editarRepartidor('${r.firebaseID}')" style="padding:4px 8px; cursor:pointer;">✏️ Editar</button></td>
+            </tr>
+        `).join('')}</tbody>
+    </table>`;
+};
+
+// ============================================
+// TAB 4: CUENTA CORRIENTE
+// ============================================
+window.toggleFormPago = () => {
+    const cont = document.getElementById('form-pago-container');
+    if (!cont) return;
+    cont.style.display = (cont.style.display === 'none' || !cont.style.display) ? 'block' : 'none';
+};
+
+window.guardarPago = async () => {
+    const cliente = (document.getElementById('pago_cliente')?.value || '').trim().toUpperCase();
+    const monto = parseFloat(document.getElementById('pago_monto')?.value || 0);
+    const tipo = document.getElementById('pago_tipo')?.value || 'efectivo';
+    const obs = (document.getElementById('pago_observaciones')?.value || '').trim();
+
+    if (!cliente) return alert("⚠️ Seleccioná o escribí el nombre del cliente.");
+    if (!monto || monto <= 0) return alert("⚠️ Ingresá un monto válido mayor a 0.");
+
+    try {
+        await push(ref(db, 'moulin/ctacte_pagos'), {
+            cliente,
+            monto,
+            tipo,
+            observaciones: obs,
+            fecha: new Date().toLocaleDateString('es-AR'),
+            timestamp: Date.now(),
+            operador: NOMBRE_OP,
+            sucursal: NOMBRE_SUCURSAL
+        });
+
+        document.getElementById('pago_cliente').value = '';
+        document.getElementById('pago_monto').value = '';
+        document.getElementById('pago_observaciones').value = '';
+        window.toggleFormPago();
+        alert("✅ Pago registrado en Cuenta Corriente.");
+    } catch (e) {
+        console.error("Error al guardar pago:", e);
+        alert("❌ Error al registrar el pago.");
+    }
+};
+
+function calcularMovimientosCliente(nombreCliente) {
+    const nom = (nombreCliente || '').trim().toUpperCase();
+    const guiasCtaCte = window.historialGlobal.filter(g =>
+        (g.condicion || '').toUpperCase() === 'CTA CTE' &&
+        (((g.r_n || '').trim().toUpperCase() === nom && (g.pago_en || '').toUpperCase().includes('ORIGEN')) ||
+         ((g.d_n || '').trim().toUpperCase() === nom && (g.pago_en || '').toUpperCase().includes('DESTINO')) ||
+         ((g.r_n || '').trim().toUpperCase() === nom && !(g.pago_en || '').toUpperCase().includes('DESTINO')))
+    );
+
+    const pagos = window.pagosCtaCteGlobal.filter(p => (p.cliente || '').trim().toUpperCase() === nom);
+
+    const totalGuias = guiasCtaCte.reduce((acc, g) => acc + (parseFloat(g.total) || 0), 0);
+    const totalPagos = pagos.reduce((acc, p) => acc + (parseFloat(p.monto) || 0), 0);
+
+    return { guiasCtaCte, pagos, totalGuias, totalPagos, saldoActual: totalGuias - totalPagos };
+}
+
+window.renderTablaClientes = () => {
+    const tbody = document.getElementById('cuerpoTablaClientes');
+    if (!tbody) return;
+
+    if (!window.clientesGlobal.length) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#666;">Sin clientes registrados.</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = window.clientesGlobal.map(c => {
+        const mov = calcularMovimientosCliente(c.nombre);
+        return `
+            <tr>
+                <td><b>${c.nombre}</b></td>
+                <td>${c.localidad || '-'}</td>
+                <td>${c.ultimoCierre || '-'}</td>
+                <td>$${Number(c.saldoAnterior || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}</td>
+                <td><b>$${mov.saldoActual.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</b></td>
+                <td>
+                    <button type="button" onclick="verDetalleCliente('${c.nombre.replace(/'/g, "\\'")}')" style="padding:4px 8px; cursor:pointer;">📄 Ver</button>
+                    <button type="button" onclick="abrirModalExportar('${c.nombre.replace(/'/g, "\\'")}')" style="padding:4px 8px; cursor:pointer;">📊 Exportar</button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+};
+
+window.verDetalleCliente = (nombreCliente) => {
+    const mov = calcularMovimientosCliente(nombreCliente);
+    const titulo = document.getElementById('detalle-cliente-titulo');
+    const cont = document.getElementById('detalle-cliente-contenido');
+    const modal = document.getElementById('modal-detalle-cliente');
+    if (!titulo || !cont || !modal) return;
+
+    titulo.innerText = `Cuenta Corriente: ${nombreCliente}`;
+    const filasGuias = mov.guiasCtaCte.map(g => `<tr><td>${g.fecha}</td><td>Guía ${g.num}</td><td>${g.r_l} > ${g.d_l}</td><td>$${Number(g.total || 0).toLocaleString('es-AR')}</td></tr>`).join('');
+    const filasPagos = mov.pagos.map(p => `<tr><td>${p.fecha}</td><td>Pago (${p.tipo})</td><td>${p.observaciones || '-'}</td><td style="color:green;">-$${Number(p.monto || 0).toLocaleString('es-AR')}</td></tr>`).join('');
+
+    cont.innerHTML = `
+        <p><b>Total Guías Cta Cte:</b> $${mov.totalGuias.toLocaleString('es-AR')} | <b>Total Pagos:</b> $${mov.totalPagos.toLocaleString('es-AR')} | <b>Saldo:</b> $${mov.saldoActual.toLocaleString('es-AR')}</p>
+        <table class="tabla-items">
+            <thead><tr style="background:#eee;"><th>Fecha</th><th>Concepto</th><th>Detalle</th><th>Importe</th></tr></thead>
+            <tbody>${filasGuias}${filasPagos}</tbody>
+        </table>
+    `;
+    modal.style.display = 'block';
+};
+
+window.cerrarModalDetalle = () => {
+    const modal = document.getElementById('modal-detalle-cliente');
+    if (modal) modal.style.display = 'none';
+};
+
+window.abrirModalExportar = (nombreCliente) => {
+    clienteExportarActual = nombreCliente;
+    const lbl = document.getElementById('exportar-cliente-nombre');
+    const modal = document.getElementById('modal-exportar');
+    if (lbl) lbl.innerText = `Cliente: ${nombreCliente}`;
+    if (modal) modal.style.display = 'block';
+};
+
+window.cerrarModalExportar = () => {
+    const modal = document.getElementById('modal-exportar');
+    if (modal) modal.style.display = 'none';
+    clienteExportarActual = null;
+};
+
+window.ejecutarExportar = () => {
+    if (!clienteExportarActual) return;
+    const mov = calcularMovimientosCliente(clienteExportarActual);
+    const wb = XLSX.utils.book_new();
+    const wsData = [
+        [`Cuenta Corriente: ${clienteExportarActual}`],
+        ['Fecha', 'Tipo', 'Referencia', 'Debe ($)', 'Haber ($)'],
+        ...mov.guiasCtaCte.map(g => [g.fecha, 'Guía', g.num, Number(g.total || 0), 0]),
+        ...mov.pagos.map(p => [p.fecha, `Pago (${p.tipo})`, p.observaciones || '', 0, Number(p.monto || 0)])
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(wsData);
+    XLSX.utils.book_append_sheet(wb, ws, "CtaCte");
+    XLSX.writeFile(wb, `CtaCte_${clienteExportarActual.replace(/\s+/g, '_')}.xlsx`);
+    window.cerrarModalExportar();
+};
+
+// ============================================
+// EXCEL DE GUÍAS
 // ============================================
 window.descargarExcel = () => {
     if (!window.datosParaExcel || !window.datosParaExcel.length) {
