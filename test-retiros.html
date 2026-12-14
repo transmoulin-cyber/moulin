@@ -179,7 +179,7 @@
 </main>
 
 <!-- ============================================ -->
-<!-- TAB 2: RETIROS -->
+<!<!-- TAB 2: RETIROS -->
 <!-- ============================================ -->
 <main id="tab-retiros" class="tab-content no-print">
     <div class="hoja">
@@ -193,7 +193,7 @@
             <div class="grid-2">
                 <div>
                     <label class="label-form">Nombre del local / persona</label>
-                    <input type="text" id="ret_cliente" placeholder="Ej: Ferretería López">
+                    <input type="text" id="ret_cliente" list="lista_clientes" placeholder="Ej: Ferretería López" oninput="completarClienteRetiro()">
                     <label class="label-form">Dirección</label>
                     <input type="text" id="ret_direccion" placeholder="Calle y número">
                     <label class="label-form">Teléfono</label>
