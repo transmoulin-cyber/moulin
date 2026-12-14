@@ -206,7 +206,7 @@ function puedeVerRepartidor(r) {
 }
 
 // ============================================
-// AUTOCOMPLETADO DE CLIENTES (NO INVASIVO)
+// AUTOCOMPLETADO DE CLIENTES Y RETIROS (NO INVASIVO)
 // ============================================
 window.completarCliente = (tipo) => {
     const inputElem = document.getElementById(`${tipo}_n`);
@@ -224,7 +224,7 @@ window.completarCliente = (tipo) => {
         return;
     }
 
-    const cliente = window.clientesGlobal.find(c => (c.nombre || '').trim().toLowerCase() === valorBuscado);
+    const cliente = (window.clientesGlobal || []).find(c => (c.nombre || '').trim().toLowerCase() === valorBuscado);
 
     if (cliente) {
         const dirEl = document.getElementById(`${tipo}_d`);
@@ -252,6 +252,51 @@ window.completarCliente = (tipo) => {
                 if (inputOtra) inputOtra.value = locVal;
             } else {
                 window.gestionarOtraLocalidad(tipo);
+            }
+        }
+    }
+};
+
+window.completarClienteRetiro = () => {
+    const inputElem = document.getElementById('ret_cliente');
+    if (!inputElem) return;
+
+    const valorBuscado = inputElem.value.trim().toLowerCase();
+
+    if (!valorBuscado) {
+        const dirEl = document.getElementById('ret_direccion');
+        const telEl = document.getElementById('ret_telefono');
+        if (dirEl) dirEl.value = '';
+        if (telEl) telEl.value = '';
+        return;
+    }
+
+    const cliente = (window.clientesGlobal || []).find(c => (c.nombre || '').trim().toLowerCase() === valorBuscado);
+
+    if (cliente) {
+        const dirEl = document.getElementById('ret_direccion');
+        const telEl = document.getElementById('ret_telefono');
+        if (dirEl) dirEl.value = cliente.direccion || '';
+        if (telEl) telEl.value = cliente.telefono || '';
+
+        const selectLoc = document.getElementById('select_ret_localidad');
+        const locVal = cliente.localidad || '';
+        if (selectLoc && locVal) {
+            let encontrada = false;
+            for (let opt of selectLoc.options) {
+                if (opt.value.toUpperCase() === locVal.toUpperCase()) {
+                    selectLoc.value = opt.value;
+                    encontrada = true;
+                    break;
+                }
+            }
+            if (!encontrada) {
+                selectLoc.value = 'OTRA';
+                window.gestionarOtraLocalidad('ret');
+                const inputOtra = document.getElementById('ret_localidad_otra');
+                if (inputOtra) inputOtra.value = locVal;
+            } else {
+                window.gestionarOtraLocalidad('ret');
             }
         }
     }
