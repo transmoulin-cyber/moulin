@@ -833,7 +833,7 @@ window.renderHistorial = () => {
     }
 };
 
-/// ============================================
+// ============================================
 // TAB 2: GESTIÓN DE RETIROS
 // ============================================
 window.toggleFormRetiro = () => {
@@ -914,7 +914,7 @@ window.generarGuiaDesdeRetiro = (numRetiro) => {
 
     window.retiroAsociadoActual = r.num_retiro;
     window.retiroRepartidorActual = r.asignado_a || '';
-    
+
     const aviso = document.getElementById('aviso-retiro');
     const avisoNum = document.getElementById('retiro-asociado-num');
     if (aviso && avisoNum) {
@@ -952,6 +952,7 @@ window.generarGuiaDesdeRetiro = (numRetiro) => {
 
 window.cancelarRetiroAsociado = () => {
     window.retiroAsociadoActual = null;
+    window.retiroRepartidorActual = '';
     const aviso = document.getElementById('aviso-retiro');
     if (aviso) aviso.style.display = 'none';
 };
@@ -961,7 +962,7 @@ window.marcarRetiroRealizado = async (firebaseID) => {
     const bultosIniciales = r ? (r.bultos || 1) : 1;
 
     const entrada = prompt(`Confirmar retiro ${r?.num_retiro || ''}.\nCantidad real de bultos retirados:`, bultosIniciales);
-    if (entrada === null) return; // Canceló el prompt
+    if (entrada === null) return;
 
     const bultosReales = parseInt(entrada, 10);
     if (!bultosReales || bultosReales < 1) {
@@ -1045,45 +1046,31 @@ window.renderRetiros = () => {
                 <td><b>${r.cliente || ''}</b><br><small>${r.direccion || ''} ${r.telefono ? '• ' + r.telefono : ''}</small></td>
                 <td>${r.localidad || ''}</td>
                 <td>${r.pedido_por || ''}</td>
-                <td>${r.bultos || 1}</td>
+                <td>
+                    ${r.bultos_pedidos && r.bultos_pedidos !== r.bultos
+                        ? `<b>${r.bultos}</b> <small style="color:#666;">(ped: ${r.bultos_pedidos})</small>`
+                        : `${r.bultos || 1}`}
+                </td>
                 <td>
                     <select onchange="asignarRepartidorRetiro('${r.firebaseID}', this.value)" style="font-size:11px; padding:4px; border-radius:4px; border:1px solid #6b46c1;">
                         <option value="">-- Sin asignar --</option>
                         ${window.repartidoresGlobal.filter(rep => rep.activo !== false && !rep.eliminado).map(rep => `<option value="${rep.nombre}" ${r.asignado_a === rep.nombre ? 'selected' : ''}>${rep.nombre}</option>`).join('')}
                     </select>
                 </td>
-                <td>${r.estado === 'realizado' ? '<span style="color:green; font-weight:bold;">✅ Realizado</span>' : '<span style="color:#d97706; font-weight:bold;">⏳ Pendiente</span>'}</td>
+                <td>
+                    ${r.estado === 'realizado'
+                        ? '<span style="color:green; font-weight:bold;">✅ Realizado</span>'
+                        : r.estado === 'cancelado'
+                            ? `<span style="color:#c53030; font-weight:bold;">❌ Cancelado</span><br><small style="color:#666;">${r.motivoCancelacion || ''}</small>`
+                            : '<span style="color:#d97706; font-weight:bold;">⏳ Pendiente</span>'}
+                </td>
                 <td>
                     ${r.estado === 'pendiente' ? `
                         <button type="button" onclick="generarGuiaDesdeRetiro('${r.num_retiro}')" style="background:#2b6cb0; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">📦 A Guía</button>
                         <button type="button" onclick="marcarRetiroRealizado('${r.firebaseID}')" style="background:#1d6f42; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">✓ Listo</button>
-                    ` : `<small>${r.guiaAsociada || r.fechaRealizado || ''}</small>`}
+                        <button type="button" onclick="cancelarRetiro('${r.firebaseID}')" style="background:#c53030; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">✕</button>
+                    ` : `<small>${r.guiaAsociada || r.fechaRealizado || r.fechaCancelado || ''}</small>`}
                 </td>
-                <td>
-    ${r.bultos_pedidos && r.bultos_pedidos !== r.bultos
-        ? `<b>${r.bultos}</b> <small style="color:#666;">(ped: ${r.bultos_pedidos})</small>`
-        : `${r.bultos || 1}`}
-</td>
-<td>
-    <select onchange="asignarRepartidorRetiro('${r.firebaseID}', this.value)" style="font-size:11px; padding:4px; border-radius:4px; border:1px solid #6b46c1;">
-        <option value="">-- Sin asignar --</option>
-        ${window.repartidoresGlobal.filter(rep => rep.activo !== false && !rep.eliminado).map(rep => `<option value="${rep.nombre}" ${r.asignado_a === rep.nombre ? 'selected' : ''}>${rep.nombre}</option>`).join('')}
-    </select>
-</td>
-<td>
-    ${r.estado === 'realizado'
-        ? '<span style="color:green; font-weight:bold;">✅ Realizado</span>'
-        : r.estado === 'cancelado'
-            ? `<span style="color:#c53030; font-weight:bold;">❌ Cancelado</span><br><small style="color:#666;">${r.motivoCancelacion || ''}</small>`
-            : '<span style="color:#d97706; font-weight:bold;">⏳ Pendiente</span>'}
-</td>
-<td>
-    ${r.estado === 'pendiente' ? `
-        <button type="button" onclick="generarGuiaDesdeRetiro('${r.num_retiro}')" style="background:#2b6cb0; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">📦 A Guía</button>
-        <button type="button" onclick="marcarRetiroRealizado('${r.firebaseID}')" style="background:#1d6f42; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">✓ Listo</button>
-        <button type="button" onclick="cancelarRetiro('${r.firebaseID}')" style="background:#c53030; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">✕</button>
-    ` : `<small>${r.guiaAsociada || r.fechaRealizado || r.fechaCancelado || ''}</small>`}
-</td>
             </tr>
         `).join('')}</tbody>
     </table>`;
