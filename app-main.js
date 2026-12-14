@@ -913,6 +913,8 @@ window.generarGuiaDesdeRetiro = (numRetiro) => {
     document.getElementById('tab-guia')?.classList.add('active');
 
     window.retiroAsociadoActual = r.num_retiro;
+    window.retiroRepartidorActual = r.asignado_a || '';
+    
     const aviso = document.getElementById('aviso-retiro');
     const avisoNum = document.getElementById('retiro-asociado-num');
     if (aviso && avisoNum) {
@@ -955,14 +957,49 @@ window.cancelarRetiroAsociado = () => {
 };
 
 window.marcarRetiroRealizado = async (firebaseID) => {
+    const r = window.retirosGlobal.find(item => item.firebaseID === firebaseID);
+    const bultosIniciales = r ? (r.bultos || 1) : 1;
+
+    const entrada = prompt(`Confirmar retiro ${r?.num_retiro || ''}.\nCantidad real de bultos retirados:`, bultosIniciales);
+    if (entrada === null) return; // Canceló el prompt
+
+    const bultosReales = parseInt(entrada, 10);
+    if (!bultosReales || bultosReales < 1) {
+        return alert("⚠️ Ingresá una cantidad válida de bultos (mayor a 0).");
+    }
+
     try {
         await update(ref(db, `moulin/retiros/${firebaseID}`), {
             estado: 'realizado',
+            bultos_pedidos: bultosIniciales,
+            bultos: bultosReales,
+            bultos_retirados: bultosReales,
             realizadoPor: NOMBRE_OP,
             fechaRealizado: new Date().toLocaleDateString('es-AR')
         });
     } catch (e) {
         console.error("Error al marcar retiro:", e);
+        alert("❌ No se pudo confirmar el retiro.");
+    }
+};
+
+window.cancelarRetiro = async (firebaseID) => {
+    const r = window.retirosGlobal.find(item => item.firebaseID === firebaseID);
+    const motivo = prompt(`Motivo de cancelación del retiro ${r?.num_retiro || ''} (ej: Cerrado, Dirección incorrecta, Cliente suspendió):`);
+    if (motivo === null) return;
+
+    const motivoLimpio = motivo.trim() || 'Cancelado desde oficina';
+
+    try {
+        await update(ref(db, `moulin/retiros/${firebaseID}`), {
+            estado: 'cancelado',
+            motivoCancelacion: motivoLimpio,
+            canceladoPor: NOMBRE_OP,
+            fechaCancelado: new Date().toLocaleDateString('es-AR')
+        });
+    } catch (e) {
+        console.error("Error al cancelar retiro:", e);
+        alert("❌ No se pudo cancelar el retiro.");
     }
 };
 
@@ -1022,6 +1059,31 @@ window.renderRetiros = () => {
                         <button type="button" onclick="marcarRetiroRealizado('${r.firebaseID}')" style="background:#1d6f42; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">✓ Listo</button>
                     ` : `<small>${r.guiaAsociada || r.fechaRealizado || ''}</small>`}
                 </td>
+                <td>
+    ${r.bultos_pedidos && r.bultos_pedidos !== r.bultos
+        ? `<b>${r.bultos}</b> <small style="color:#666;">(ped: ${r.bultos_pedidos})</small>`
+        : `${r.bultos || 1}`}
+</td>
+<td>
+    <select onchange="asignarRepartidorRetiro('${r.firebaseID}', this.value)" style="font-size:11px; padding:4px; border-radius:4px; border:1px solid #6b46c1;">
+        <option value="">-- Sin asignar --</option>
+        ${window.repartidoresGlobal.filter(rep => rep.activo !== false && !rep.eliminado).map(rep => `<option value="${rep.nombre}" ${r.asignado_a === rep.nombre ? 'selected' : ''}>${rep.nombre}</option>`).join('')}
+    </select>
+</td>
+<td>
+    ${r.estado === 'realizado'
+        ? '<span style="color:green; font-weight:bold;">✅ Realizado</span>'
+        : r.estado === 'cancelado'
+            ? `<span style="color:#c53030; font-weight:bold;">❌ Cancelado</span><br><small style="color:#666;">${r.motivoCancelacion || ''}</small>`
+            : '<span style="color:#d97706; font-weight:bold;">⏳ Pendiente</span>'}
+</td>
+<td>
+    ${r.estado === 'pendiente' ? `
+        <button type="button" onclick="generarGuiaDesdeRetiro('${r.num_retiro}')" style="background:#2b6cb0; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">📦 A Guía</button>
+        <button type="button" onclick="marcarRetiroRealizado('${r.firebaseID}')" style="background:#1d6f42; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">✓ Listo</button>
+        <button type="button" onclick="cancelarRetiro('${r.firebaseID}')" style="background:#c53030; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">✕</button>
+    ` : `<small>${r.guiaAsociada || r.fechaRealizado || r.fechaCancelado || ''}</small>`}
+</td>
             </tr>
         `).join('')}</tbody>
     </table>`;
