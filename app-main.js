@@ -446,7 +446,7 @@ window.limpiarFormulario = function () {
     window.agregarFila();
 };
 
-// ============================================
+/// ============================================
 // EMISIÓN DE GUÍA
 // ============================================
 const btnEmitir = document.getElementById('btn-emitir');
@@ -472,6 +472,10 @@ if (btnEmitir) {
 
         const idU = Date.now();
         const nroGuia = `${PREFIJO}-${String(proximoNumero).padStart(5, '0')}`;
+        const retiroOrigen = window.retiroAsociadoActual
+            ? (window.retirosGlobal || []).find(r => r.num_retiro === window.retiroAsociadoActual)
+            : null;
+        const retiradoPorFinal = window.retiroRepartidorActual || retiroOrigen?.realizadoPor || retiroOrigen?.asignado_a || '';
 
         const guia = {
             num: nroGuia,
@@ -490,6 +494,8 @@ if (btnEmitir) {
             p_seg_aplicado: document.getElementById('p_seg').value,
             estado: 'recibido',
             emisor: NOMBRE_OP,
+            retirado_por: retiradoPorFinal,
+            entregado_por: '',
             planillado: false,
             retiro_asociado: window.retiroAsociadoActual || '',
             items: Array.from(document.querySelectorAll('#cuerpoItems tr')).map(tr => ({
@@ -523,17 +529,22 @@ if (btnEmitir) {
             await guardarClienteForzado(r_n, document.getElementById('r_d').value, r_l_final, document.getElementById('r_t').value, document.getElementById('r_cbu').value);
             await guardarClienteForzado(d_n, document.getElementById('d_d').value, d_l_final, document.getElementById('d_t').value, document.getElementById('d_cbu').value);
 
-            if (window.retiroAsociadoActual) {
-                const retiro = window.retirosGlobal.find(r => r.num_retiro === window.retiroAsociadoActual);
-                if (retiro) {
-                    await update(ref(db, `moulin/retiros/${retiro.firebaseID}`), {
-                        estado: 'realizado',
-                        realizadoPor: NOMBRE_OP,
-                        fechaRealizado: new Date().toLocaleDateString('es-AR'),
-                        guiaAsociada: nroGuia
-                    });
-                }
+            if (retiroOrigen) {
+                const yaEstabaRealizado = retiroOrigen.estado === 'realizado';
+                await update(ref(db, `moulin/retiros/${retiroOrigen.firebaseID}`), {
+                    estado: 'realizado',
+                    realizadoPor: retiroOrigen.realizadoPor || retiradoPorFinal || NOMBRE_OP,
+                    fechaRealizado: yaEstabaRealizado && retiroOrigen.fechaRealizado
+                        ? retiroOrigen.fechaRealizado
+                        : new Date().toLocaleDateString('es-AR'),
+                    guiaAsociada: nroGuia
+                });
             }
+
+            window.retiroAsociadoActual = null;
+            window.retiroRepartidorActual = '';
+            const aviso = document.getElementById('aviso-retiro');
+            if (aviso) aviso.style.display = 'none';
 
             imprimir(guia);
             window.limpiarFormulario();
@@ -905,7 +916,7 @@ window.guardarRetiro = async () => {
 };
 
 window.generarGuiaDesdeRetiro = (numRetiro) => {
-    const r = window.retirosGlobal.find(item => item.num_retiro === numRetiro);
+    const r = (window.retirosGlobal || []).find(item => item.num_retiro === numRetiro);
     if (!r) return;
 
     document.querySelectorAll('.nav-tabs button, .tab-content').forEach(el => el.classList.remove('active'));
@@ -913,7 +924,7 @@ window.generarGuiaDesdeRetiro = (numRetiro) => {
     document.getElementById('tab-guia')?.classList.add('active');
 
     window.retiroAsociadoActual = r.num_retiro;
-    window.retiroRepartidorActual = r.asignado_a || '';
+    window.retiroRepartidorActual = r.realizadoPor || r.asignado_a || '';
 
     const aviso = document.getElementById('aviso-retiro');
     const avisoNum = document.getElementById('retiro-asociado-num');
@@ -1037,9 +1048,13 @@ window.renderRetiros = () => {
         return;
     }
 
-    cont.innerHTML = `<table class="tabla-items">
+   cont.innerHTML = `<table class="tabla-items">
         <thead><tr style="background:#eee;"><th>N° Retiro</th><th>Fecha</th><th>Cliente / Dir</th><th>Localidad</th><th>Pedido por</th><th>Bultos</th><th>Repartidor</th><th>Estado</th><th>Acciones</th></tr></thead>
-        <tbody>${lista.map(r => `
+        <tbody>${lista.map(r => {
+            const tieneGuia = Boolean(r.guiaAsociada);
+            const puedePasarAGuia = !tieneGuia && (r.estado === 'pendiente' || r.estado === 'realizado');
+
+            return `
             <tr>
                 <td><b>${r.num_retiro || ''}</b></td>
                 <td>${r.fecha || ''}</td>
@@ -1059,7 +1074,7 @@ window.renderRetiros = () => {
                 </td>
                 <td>
                     ${r.estado === 'realizado'
-                        ? '<span style="color:green; font-weight:bold;">✅ Realizado</span>'
+                        ? `<span style="color:green; font-weight:bold;">✅ Realizado</span>${r.realizadoPor ? `<br><small style="color:#555;">Por: ${r.realizadoPor}</small>` : ''}`
                         : r.estado === 'cancelado'
                             ? `<span style="color:#c53030; font-weight:bold;">❌ Cancelado</span><br><small style="color:#666;">${r.motivoCancelacion || ''}</small>`
                             : '<span style="color:#d97706; font-weight:bold;">⏳ Pendiente</span>'}
@@ -1069,10 +1084,14 @@ window.renderRetiros = () => {
                         <button type="button" onclick="generarGuiaDesdeRetiro('${r.num_retiro}')" style="background:#2b6cb0; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">📦 A Guía</button>
                         <button type="button" onclick="marcarRetiroRealizado('${r.firebaseID}')" style="background:#1d6f42; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">✓ Listo</button>
                         <button type="button" onclick="cancelarRetiro('${r.firebaseID}')" style="background:#c53030; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">✕</button>
-                    ` : `<small>${r.guiaAsociada || r.fechaRealizado || r.fechaCancelado || ''}</small>`}
+                    ` : puedePasarAGuia ? `
+                        <button type="button" onclick="generarGuiaDesdeRetiro('${r.num_retiro}')" style="background:#2b6cb0; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">📦 A Guía</button>
+                        ${r.fechaRealizado ? `<br><small style="color:#666;">Ret: ${r.fechaRealizado}</small>` : ''}
+                    ` : `<small>${r.guiaAsociada ? `Guía: <b>${r.guiaAsociada}</b>` : (r.fechaRealizado || r.fechaCancelado || '')}</small>`}
                 </td>
             </tr>
-        `).join('')}</tbody>
+        `;
+        }).join('')}</tbody>
     </table>`;
 };
 
