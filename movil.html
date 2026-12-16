@@ -829,24 +829,24 @@
     // ============================================
     window.renderizarLista = () => {
         const busq = (document.getElementById('search')?.value || '').toLowerCase();
-        
-        let guiasFiltradas = window.historial.filter(g => 
-            (g.num && g.num.toLowerCase().includes(busq)) || 
+
+        let guiasFiltradas = window.historial.filter(g =>
+            (g.num && g.num.toLowerCase().includes(busq)) ||
             (g.d_n && g.d_n.toLowerCase().includes(busq)) ||
             (g.d_l && g.d_l.toLowerCase().includes(busq))
         );
-        
+
         let retirosFiltrados = window.retiros.filter(r => {
-            const texto = `${r.num_retiro} ${r.cliente} ${r.localidad} ${r.direccion}`.toLowerCase();
+            const texto = `${r.num_retiro || ''} ${r.cliente || ''} ${r.localidad || ''} ${r.direccion || ''} ${r.pedido_por || ''}`.toLowerCase();
             return texto.includes(busq);
         });
-        
+
         if (window.filtroEstadoActual === 'pendientes') {
             guiasFiltradas = guiasFiltradas.filter(g => g.estado !== 'entregado');
         }
-        
+
         let html = '';
-        
+
         if (guiasFiltradas.length > 0) {
             html += `<div style="background:#1a4a7a; color:white; padding:8px 12px; border-radius:6px; margin-bottom:10px; font-weight:bold; font-size:14px;">📦 ENTREGAS (${guiasFiltradas.length})</div>`;
             html += guiasFiltradas.map(g => `
@@ -880,7 +880,7 @@
                 </div>
             `).join('');
         }
-        
+
         if (retirosFiltrados.length > 0) {
             html += `<div style="background:#f6ad55; color:white; padding:8px 12px; border-radius:6px; margin:15px 0 10px 0; font-weight:bold; font-size:14px;">🚚 RETIROS (${retirosFiltrados.length})</div>`;
             html += retirosFiltrados.map(r => `
@@ -891,7 +891,8 @@
                             <span class="badge" style="background:#fff3cd; color:#dd6b20;">PENDIENTE</span>
                         </div>
                         <div style="margin:8px 0; font-size:14px;">
-                            <b>Cliente:</b> ${r.cliente}<br>
+                            <b>Retirar en:</b> ${r.cliente}<br>
+                            ${r.pedido_por ? `<div style="background:#fffaf0; border-left:3px solid #dd6b20; padding:4px 8px; margin:5px 0; border-radius:3px;"><b>A pedido de:</b> ${r.pedido_por}</div>` : ''}
                             <b>Localidad:</b> ${r.localidad}<br>
                             <small style="color:#666;">📦 ${r.bultos || '?'} bultos</small>
                         </div>
@@ -908,12 +909,13 @@
                 </div>
             `).join('');
         }
-        
+
         if (guiasFiltradas.length === 0 && retirosFiltrados.length === 0) {
             html = "<div style='text-align:center; padding:20px; color:#666;'>No hay entregas ni retiros pendientes.</div>";
         }
-        
-        document.getElementById('lista').innerHTML = html;
+
+        const listaEl = document.getElementById('lista');
+        if (listaEl) listaEl.innerHTML = html;
     };
 
     // ============================================
@@ -922,7 +924,8 @@
     window.cambiarFiltro = (nuevoFiltro) => {
         window.filtroEstadoActual = nuevoFiltro;
         document.querySelectorAll('.btn-filtro').forEach(btn => btn.classList.remove('active'));
-        document.getElementById('btn-' + nuevoFiltro).classList.add('active');
+        const btn = document.getElementById('btn-' + nuevoFiltro);
+        if (btn) btn.classList.add('active');
         renderizarLista();
     };
 
@@ -931,10 +934,10 @@
         window.open(`https://www.google.com/maps/search/?api=1&query=${q}`, '_blank');
     };
 
-    window.actualizarEstado = (id, est) => { 
-        update(ref(db, `moulin/guias/${id}`), { estado: est }); 
+    window.actualizarEstado = (id, est) => {
+        update(ref(db, `moulin/guias/${id}`), { estado: est });
     };
-    
+
     window.marcarRetiroRealizado = async (firebaseID) => {
         if (!confirm("¿Confirmar que retiraste la mercadería?")) return;
         try {
@@ -949,19 +952,27 @@
         }
     };
 
-    window.toggleDetalles = (id) => { 
-        const el = document.getElementById(`detalles-${id}`); 
-        el.style.display = el.style.display === 'none' ? 'block' : 'none'; 
+    window.toggleDetalles = (id) => {
+        const el = document.getElementById(`detalles-${id}`);
+        if (!el) return;
+        el.style.display = el.style.display === 'none' ? 'block' : 'none';
     };
-    
-    window.verQR = (num) => {
-        document.getElementById('modalQR').style.display = 'flex';
-        document.getElementById('qrcode').innerHTML = "";
-        new QRCode(document.getElementById("qrcode"), { text: num, width: 200, height: 200 });
-        document.getElementById('qrTitle').innerText = num;
-    };
-    window.cerrarQR = () => { document.getElementById('modalQR').style.display = 'none'; };
 
+    window.verQR = (num) => {
+        const modal = document.getElementById('modalQR');
+        const qrBox = document.getElementById('qrcode');
+        const title = document.getElementById('qrTitle');
+        if (!modal || !qrBox) return;
+        modal.style.display = 'flex';
+        qrBox.innerHTML = "";
+        new QRCode(qrBox, { text: num, width: 200, height: 200 });
+        if (title) title.innerText = num;
+    };
+
+    window.cerrarQR = () => {
+        const modal = document.getElementById('modalQR');
+        if (modal) modal.style.display = 'none';
+    };
     // ============================================
     // VERIFICAR SESIÓN AL CARGAR LA PÁGINA
     // ============================================
