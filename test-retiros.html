@@ -278,6 +278,11 @@
                     <input type="text" id="rep_telefono" placeholder="Teléfono de contacto">
                     <label class="label-form">Vehículo (opcional)</label>
                     <input type="text" id="rep_vehiculo" placeholder="Ej: Camioneta ABC123">
+                    <label class="label-form">Tipo / Comisión</label>
+                    <select id="rep_tipo">
+                        <option value="externo">Externo (30%)</option>
+                        <option value="interno">Interno (0%)</option>
+                    </select>
                     <label class="label-form" id="label-sucursal-rep">Sucursal</label>
                     <select id="rep_sucursal" style="display:none;">
                         <option value="RECON">Reconquista</option>
@@ -306,7 +311,7 @@
         <!-- INFO Y FILTROS -->
         <div class="caja" style="background:#e3f2fd; border-left:4px solid var(--azul); padding:10px 15px;">
             <small>
-                <b>ℹ️ Cómo funciona:</b> Los repartidores que crees acá pueden iniciar sesión en la app móvil 
+                <b>ℹ️ Cómo funciona:</b> Los repartidores que crees acá pueden iniciar sesión en la app móvil
                 (eligiendo su nombre + PIN). Solo verán las guías que les asignes específicamente.
                 <br><br>
                 <b>📍 Sucursal actual:</b> <span id="info-sucursal-rep" style="font-weight:bold;">---</span>
@@ -322,6 +327,70 @@
 
         <!-- ESTADÍSTICAS RÁPIDAS -->
         <div id="stats-repartidores" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-top:20px;"></div>
+
+        <!-- LIQUIDACIÓN SEMANAL -->
+        <section class="caja" style="margin-top:25px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; border-bottom:1px solid #ccc; padding-bottom:8px; margin-bottom:15px;">
+                <h4 style="margin:0; color:var(--azul);">📊 Liquidación Semanal (Retiros IN / Entregas OUT)</h4>
+                <button type="button" onclick="window.print()" style="background:#2b6cb0; color:white; border:none; padding:7px 14px; border-radius:4px; cursor:pointer; font-weight:bold;">
+                    🖨️ Imprimir Liquidación
+                </button>
+            </div>
+
+            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:15px;">
+                <div>
+                    <label class="label-form">Repartidor</label>
+                    <select id="liq_repartidor" onchange="renderLiquidacionRepartidores()" style="padding:8px; border:2px solid var(--azul); border-radius:4px; min-width:180px;">
+                        <option value="TODOS">-- Todos los repartidores --</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="label-form">Desde</label>
+                    <input type="date" id="liq_desde" onchange="renderLiquidacionRepartidores()" style="padding:7px; border:1px solid #ccc; border-radius:4px;">
+                </div>
+                <div>
+                    <label class="label-form">Hasta</label>
+                    <input type="date" id="liq_hasta" onchange="renderLiquidacionRepartidores()" style="padding:7px; border:1px solid #ccc; border-radius:4px;">
+                </div>
+                <button type="button" onclick="renderLiquidacionRepartidores()" style="background:var(--azul); color:white; border:none; padding:8px 15px; border-radius:4px; cursor:pointer; font-weight:bold;">
+                    🔄 Actualizar
+                </button>
+            </div>
+
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:15px;">
+                <div style="flex:1; min-width:150px; background:#edf2f7; padding:12px; border-radius:6px; border-left:4px solid #2b6cb0;">
+                    <small style="color:#555; font-weight:bold;">RETIROS (IN)</small><br>
+                    <b id="liq_cant_in" style="font-size:20px;">0</b> <small>guías</small>
+                </div>
+                <div style="flex:1; min-width:150px; background:#edf2f7; padding:12px; border-radius:6px; border-left:4px solid #6b46c1;">
+                    <small style="color:#555; font-weight:bold;">ENTREGAS (OUT)</small><br>
+                    <b id="liq_cant_out" style="font-size:20px;">0</b> <small>guías</small>
+                </div>
+                <div style="flex:1; min-width:180px; background:#f0fff4; padding:12px; border-radius:6px; border-left:4px solid #2f855a;">
+                    <small style="color:#2f855a; font-weight:bold;">TOTAL A LIQUIDAR</small><br>
+                    <b id="liq_total_pagar" style="font-size:22px; color:#2f855a;">$ 0,00</b>
+                </div>
+            </div>
+
+            <div style="overflow-x:auto;">
+                <table class="tabla-items">
+                    <thead>
+                        <tr style="background:#eee;">
+                            <th>Fecha</th>
+                            <th>N° Guía</th>
+                            <th>Retiro Asoc.</th>
+                            <th>Movimiento</th>
+                            <th>Repartidor</th>
+                            <th>Cliente / Ruta</th>
+                            <th>Flete Base</th>
+                            <th>% Com.</th>
+                            <th>A Liquidar</th>
+                        </tr>
+                    </thead>
+                    <tbody id="listaLiquidacion"></tbody>
+                </table>
+            </div>
+        </section>
     </div>
 </main>
 
