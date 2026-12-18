@@ -765,7 +765,10 @@ window.cambiarFiltroEstado = (est, btn) => {
 
 window.asignarRepartidor = async (firebaseID, repartidor) => {
     try {
-        await update(ref(db, `moulin/guias/${firebaseID}`), { asignado_a: repartidor });
+        await update(ref(db, `moulin/guias/${firebaseID}`), {
+            asignado_a: repartidor,
+            entregado_por: repartidor
+        });
     } catch (e) {
         console.error("Error al asignar repartidor:", e);
     }
@@ -773,7 +776,18 @@ window.asignarRepartidor = async (firebaseID, repartidor) => {
 
 window.actualizarEstadoNube = async (firebaseID, nuevoEstado) => {
     try {
-        await update(ref(db, `moulin/guias/${firebaseID}`), { estado: nuevoEstado });
+        const guiaActual = (window.historialGlobal || []).find(item => item.firebaseID === firebaseID);
+        const payload = { estado: nuevoEstado };
+
+        if (nuevoEstado === 'entregado') {
+            const responsable = guiaActual?.entregado_por || guiaActual?.asignado_a || '';
+            if (responsable) {
+                payload.entregado_por = responsable;
+                payload.asignado_a = guiaActual?.asignado_a || responsable;
+            }
+        }
+
+        await update(ref(db, `moulin/guias/${firebaseID}`), payload);
     } catch (e) {
         console.error("Error al actualizar estado:", e);
     }
@@ -818,7 +832,9 @@ window.renderHistorial = () => {
 
     const listaHistorialElem = document.getElementById('listaHistorial');
     if (listaHistorialElem) {
-        listaHistorialElem.innerHTML = filtrados.slice(0, 50).map(g => `
+        listaHistorialElem.innerHTML = filtrados.slice(0, 50).map(g => {
+            const repActual = g.entregado_por || g.asignado_a || '';
+            return `
         <tr>
             <td><b>${g.num || ''}</b> ${g.lote_planilla ? `<br><small style="color:#666; font-weight:bold;">[${g.lote_planilla}]</small>` : '<br><small style="color:red;">[Pendiente Cierre]</small>'}</td>
             <td><small>${g.retiro_asociado || '-'}</small></td>
@@ -828,7 +844,7 @@ window.renderHistorial = () => {
             <td>
                 <select onchange="asignarRepartidor('${g.firebaseID}', this.value)" style="font-size:11px; padding:4px; border-radius:4px; border:1px solid #6b46c1;">
                     <option value="">-- Sin asignar --</option>
-                    ${window.repartidoresGlobal.filter(r => r.activo !== false && !r.eliminado).map(r => `<option value="${r.nombre}" ${g.asignado_a === r.nombre ? 'selected' : ''}>${r.nombre}</option>`).join('')}
+                    ${window.repartidoresGlobal.filter(r => r.activo !== false && !r.eliminado).map(r => `<option value="${r.nombre}" ${repActual === r.nombre ? 'selected' : ''}>${r.nombre}</option>`).join('')}
                 </select>
             </td>
             <td>
@@ -840,7 +856,8 @@ window.renderHistorial = () => {
                 </select>
             </td>
             <td><button type="button" onclick="reimprimir('${g.num}')" title="Reimprimir">🖨️</button></td>
-        </tr>`).join('');
+        </tr>`;
+        }).join('');
     }
 };
 
