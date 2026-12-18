@@ -1,0 +1,264 @@
+// ============================================
+// APP-REPARTIDORES.JS - LIQUIDACIÓN Y COMISIONES
+// ============================================
+import { getDatabase, ref, set, update } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+const db = getDatabase();
+
+const COMISION_POR_TIPO = {
+    externo: 0.30,
+    interno: 0.00
+};
+
+function obtenerSesionMoulin() {
+    try {
+        return JSON.parse(sessionStorage.getItem('moulin_sesion') || '{}');
+    } catch (_) {
+        return {};
+    }
+}
+
+function parsearFechaISO(fechaStr) {
+    if (!fechaStr) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fechaStr)) return fechaStr;
+    const partes = String(fechaStr).split('/');
+    if (partes.length === 3) {
+        const dia = partes[0].padStart(2, '0');
+        const mes = partes[1].padStart(2, '0');
+        const anio = partes[2];
+        return `${anio}-${mes}-${dia}`;
+    }
+    return '';
+}
+
+function formatearMoneda(valor) {
+    return Number(valor || 0).toLocaleString('es-AR', {
+        style: 'currency',
+        currency: 'ARS',
+        minimumFractionDigits: 2
+    });
+}
+
+function obtenerPorcentajeRepartidor(nombreRep) {
+    const lista = Array.isArray(window.repartidoresGlobal) ? window.repartidoresGlobal : [];
+    const rep = lista.find(r => (r.nombre || '').trim().toLowerCase() === (nombreRep || '').trim().toLowerCase());
+    if (!rep) return COMISION_POR_TIPO.externo;
+    const tipo = (rep.tipo || 'externo').toLowerCase();
+    return Object.prototype.hasOwnProperty.call(COMISION_POR_TIPO, tipo)
+        ? COMISION_POR_TIPO[tipo]
+        : COMISION_POR_TIPO.externo;
+}
+
+function poblarSelectLiquidacion() {
+    const select = document.getElementById('liq_repartidor');
+    if (!select) return;
+
+    const valorActual = select.value || 'TODOS';
+    const lista = Array.isArray(window.repartidoresGlobal) ? window.repartidoresGlobal : [];
+    const activos = lista.filter(r => r && r.activo !== false && !r.eliminado && r.nombre);
+
+    const nombresSet = new Set(activos.map(r => r.nombre.trim()));
+    (Array.isArray(window.historialGlobal) ? window.historialGlobal : []).forEach(g => {
+        if (g.retirado_por) nombresSet.add(g.retirado_por.trim());
+        if (g.entregado_por) nombresSet.add(g.entregado_por.trim());
+        if (g.asignado_a) nombresSet.add(g.asignado_a.trim());
+    });
+
+    const ordenados = Array.from(nombresSet).sort((a, b) => a.localeCompare(b, 'es-AR'));
+
+    select.innerHTML = `<option value="TODOS">-- Todos los repartidores --</option>` +
+        ordenados.map(nombre => `<option value="${nombre}">${nombre}</option>`).join('');
+
+    if (Array.from(select.options).some(opt => opt.value === valorActual)) {
+        select.value = valorActual;
+    }
+}
+
+window.guardarRepartidor = async () => {
+    const sesion = obtenerSesionMoulin();
+    const editId = (document.getElementById('rep_editando_id')?.value || '').trim();
+    const nombre = (document.getElementById('rep_nombre')?.value || '').trim();
+    const telefono = (document.getElementById('rep_telefono')?.value || '').trim();
+    const vehiculo = (document.getElementById('rep_vehiculo')?.value || '').trim();
+    const tipo = (document.getElementById('rep_tipo')?.value || 'externo').toLowerCase();
+    const pin = (document.getElementById('rep_pin')?.value || '').trim();
+    const activoVal = document.getElementById('rep_activo')?.value;
+    const activo = activoVal === 'false' ? false : true;
+    const sucursal = document.getElementById('rep_sucursal')?.value || sesion.prefijo || 'RECON';
+
+    if (!nombre) {
+        alert('⚠️ Ingresá el nombre del repartidor.');
+        return;
+    }
+    if (pin && !/^\d{4}$/.test(pin)) {
+        alert('⚠️ El PIN debe tener 4 dígitos numéricos.');
+        return;
+    }
+
+    const idFinal = editId || `rep_${Date.now()}`;
+    const payload = {
+        nombre,
+        telefono,
+        vehiculo,
+        tipo: COMISION_POR_TIPO[tipo] !== undefined ? tipo : 'externo',
+        comision_pct: (COMISION_POR_TIPO[tipo] ?? 0.30) * 100,
+        pin,
+        activo,
+        sucursal,
+        actualizado_en: Date.now()
+    };
+
+    try {
+        if (editId) {
+            await update(ref(db, `moulin/repartidores/${idFinal}`), payload);
+        } else {
+            payload.creado_en = Date.now();
+            await set(ref(db, `moulin/repartidores/${idFinal}`), payload);
+        }
+
+        alert('✅ Repartidor guardado.');
+        if (typeof window.toggleFormRepartidor === 'function') {
+            const cont = document.getElementById('form-repartidor-container');
+            if (cont && cont.style.display !== 'none') {
+                window.toggleFormRepartidor();
+            }
+        }
+        poblarSelectLiquidacion();
+        window.renderLiquidacionRepartidores();
+    } catch (e) {
+        console.error('❌ Error al guardar repartidor:', e);
+        alert('❌ No se pudo guardar el repartidor: ' + e.message);
+    }
+};
+
+window.renderLiquidacionRepartidores = () => {
+    poblarSelectLiquidacion();
+
+    const repElegido = document.getElementById('liq_repartidor')?.value || 'TODOS';
+    const desdeISO = document.getElementById('liq_desde')?.value || '';
+    const hastaISO = document.getElementById('liq_hasta')?.value || '';
+
+    const guias = Array.isArray(window.historialGlobal) ? window.historialGlobal : [];
+    const movimientos = [];
+
+    guias.forEach(g => {
+        const fechaISO = parsearFechaISO(g.fecha);
+        if (desdeISO && fechaISO && fechaISO < desdeISO) return;
+        if (hastaISO && fechaISO && fechaISO > hastaISO) return;
+
+        const baseFlete = Number(g.flete || g.total || 0);
+        const ruta = `${g.r_n || ''} > ${g.d_n || ''}`;
+
+        const retiroPor = (g.retirado_por || '').trim();
+        if (retiroPor) {
+            movimientos.push({
+                fecha: g.fecha || '-',
+                timestamp: g.timestamp || 0,
+                num: g.num || '-',
+                retiroAsoc: g.retiro_asociado || '-',
+                tipoMov: 'IN (Retiro)',
+                repartidor: retiroPor,
+                ruta,
+                base: baseFlete
+            });
+        }
+
+        const entregaPor = (g.entregado_por || g.asignado_a || '').trim();
+        if (entregaPor) {
+            movimientos.push({
+                fecha: g.fecha || '-',
+                timestamp: g.timestamp || 0,
+                num: g.num || '-',
+                retiroAsoc: g.retiro_asociado || '-',
+                tipoMov: 'OUT (Entrega)',
+                repartidor: entregaPor,
+                ruta,
+                base: baseFlete
+            });
+        }
+    });
+
+    const filtrados = movimientos
+        .filter(m => repElegido === 'TODOS' || m.repartidor.toLowerCase() === repElegido.toLowerCase())
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+    let cantIn = 0;
+    let cantOut = 0;
+    let totalPagar = 0;
+
+    const filasHTML = filtrados.map(m => {
+        const esIn = m.tipoMov.startsWith('IN');
+        if (esIn) cantIn++;
+        else cantOut++;
+
+        const pct = obtenerPorcentajeRepartidor(m.repartidor);
+        const comision = m.base * pct;
+        totalPagar += comision;
+
+        return `
+            <tr>
+                <td>${m.fecha}</td>
+                <td><b>${m.num}</b></td>
+                <td><small>${m.retiroAsoc}</small></td>
+                <td>
+                    <span style="padding:2px 7px; border-radius:4px; font-size:11px; font-weight:bold; background:${esIn ? '#ebf8ff' : '#faf5ff'}; color:${esIn ? '#2b6cb0' : '#6b46c1'};">
+                        ${m.tipoMov}
+                    </span>
+                </td>
+                <td>${m.repartidor}</td>
+                <td><small>${m.ruta}</small></td>
+                <td>${formatearMoneda(m.base)}</td>
+                <td>${Math.round(pct * 100)}%</td>
+                <td><b>${formatearMoneda(comision)}</b></td>
+            </tr>
+        `;
+    }).join('');
+
+    const tbody = document.getElementById('listaLiquidacion');
+    if (tbody) {
+        tbody.innerHTML = filasHTML || `
+            <tr>
+                <td colspan="9" style="text-align:center; color:#666; padding:16px;">
+                    No hay movimientos IN/OUT registrados para el filtro seleccionado.
+                </td>
+            </tr>
+        `;
+    }
+
+    const elIn = document.getElementById('liq_cant_in');
+    const elOut = document.getElementById('liq_cant_out');
+    const elTotal = document.getElementById('liq_total_pagar');
+
+    if (elIn) elIn.textContent = String(cantIn);
+    if (elOut) elOut.textContent = String(cantOut);
+    if (elTotal) elTotal.textContent = formatearMoneda(totalPagar);
+};
+
+// Enganche suave con renderHistorial existente
+let ultimoSnapshotHash = '';
+function sincronizarLiquidacionSiCambio() {
+    const gLen = Array.isArray(window.historialGlobal) ? window.historialGlobal.length : 0;
+    const rLen = Array.isArray(window.repartidoresGlobal) ? window.repartidoresGlobal.length : 0;
+    const hash = `${gLen}|${rLen}`;
+    if (hash !== ultimoSnapshotHash) {
+        ultimoSnapshotHash = hash;
+        window.renderLiquidacionRepartidores();
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const renderOriginal = window.renderHistorial;
+    if (typeof renderOriginal === 'function' && !renderOriginal._wrapLiquidacion) {
+        const wrapped = (...args) => {
+            const res = renderOriginal(...args);
+            window.renderLiquidacionRepartidores();
+            return res;
+        };
+        wrapped._wrapLiquidacion = true;
+        window.renderHistorial = wrapped;
+    }
+
+    poblarSelectLiquidacion();
+    window.renderLiquidacionRepartidores();
+    setInterval(sincronizarLiquidacionSiCambio, 2000);
+});
