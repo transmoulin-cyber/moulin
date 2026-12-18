@@ -1,9 +1,23 @@
 // ============================================
 // APP-REPARTIDORES.JS - LIQUIDACIÓN Y COMISIONES
 // ============================================
+import { getApps, initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
 import { getDatabase, ref, set, update } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
 
-const db = getDatabase();
+function obtenerDbSegura() {
+    if (window.db) return window.db;
+    const apps = getApps();
+    if (apps.length > 0) {
+        return getDatabase(apps[0]);
+    }
+    if (window.firebaseConfig) {
+        const app = initializeApp(window.firebaseConfig);
+        return getDatabase(app);
+    }
+    return null;
+}
+
+const db = obtenerDbSegura();
 
 const COMISION_POR_TIPO = {
     externo: 0.30,
@@ -108,12 +122,18 @@ window.guardarRepartidor = async () => {
         actualizado_en: Date.now()
     };
 
+    const dbActual = obtenerDbSegura();
+    if (!dbActual) {
+        alert('⚠️ Firebase todavía no está inicializada en esta pantalla. Revisá que app-main.js exponga window.db.');
+        return;
+    }
+
     try {
         if (editId) {
-            await update(ref(db, `moulin/repartidores/${idFinal}`), payload);
+            await update(ref(dbActual, `moulin/repartidores/${idFinal}`), payload);
         } else {
             payload.creado_en = Date.now();
-            await set(ref(db, `moulin/repartidores/${idFinal}`), payload);
+            await set(ref(dbActual, `moulin/repartidores/${idFinal}`), payload);
         }
 
         alert('✅ Repartidor guardado.');
