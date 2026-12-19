@@ -202,9 +202,11 @@ window.renderLiquidacionRepartidores = () => {
         }
     });
 
-    // Retiros sin guía vinculada (ej. cuenta corriente) para reflejar IN reales en el cierre
+// Retiros sin guía vinculada (ej. cuenta corriente) para reflejar IN reales en el cierre
     const retirosConGuia = new Set(
-        guias.map(g => (g.retiro_asociado || '').trim()).filter(Boolean)
+        guias
+            .map(g => String(g.retiro_asociado || '').trim().toUpperCase())
+            .filter(Boolean)
     );
     const retiros = Array.isArray(window.retirosGlobal)
         ? window.retirosGlobal
@@ -215,8 +217,14 @@ window.renderLiquidacionRepartidores = () => {
         const estado = String(r.estado || '').toLowerCase();
         if (estado.includes('cancel')) return;
 
-        const idRetiro = String(r.id || r.codigo || r.retiro_id || '').trim();
-        if (idRetiro && retirosConGuia.has(idRetiro)) return;
+        const idRetiro = String(r.num_retiro || r.id || r.codigo || r.retiro_id || '').trim();
+        const claveFirebase = String(r.firebaseID || '').trim();
+        if (
+            (idRetiro && retirosConGuia.has(idRetiro.toUpperCase())) ||
+            (claveFirebase && retirosConGuia.has(claveFirebase.toUpperCase()))
+        ) {
+            return;
+        }
 
         const fechaISO = parsearFechaISO(r.fecha);
         if (desdeISO && fechaISO && fechaISO < desdeISO) return;
@@ -225,20 +233,21 @@ window.renderLiquidacionRepartidores = () => {
         const repRetiro = String(r.asignado_a || r.repartidor || r.chofer || '').trim();
         if (!repRetiro) return;
 
+        const destino = r.localidad || r.sucursal || r.destino || '';
+
         movimientos.push({
             fecha: r.fecha || '-',
             timestamp: r.timestamp || 0,
             num: 'SIN GUÍA',
-            retiroAsoc: idRetiro || '-',
+            retiroAsoc: idRetiro || claveFirebase || '-',
             tipoMov: 'IN (Retiro)',
             repartidor: repRetiro,
-            ruta: `${r.cliente || r.origen || ''} > ${r.sucursal || r.destino || ''}`,
+            ruta: `${r.cliente || r.origen || ''} > ${destino}`,
             bultos: r.bultos_reales ?? r.bultos ?? r.cantidad_bultos ?? '',
             obs: String(r.observaciones || r.obs || r.notas || '').trim(),
             base: Number(r.flete || r.total || 0)
         });
     });
-
     const filtrados = movimientos
         .filter(m => repElegido === 'TODOS' || m.repartidor.toLowerCase() === repElegido.toLowerCase())
         .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
