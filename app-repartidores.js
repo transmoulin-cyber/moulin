@@ -179,6 +179,8 @@ window.renderLiquidacionRepartidores = () => {
                 tipoMov: 'IN (Retiro)',
                 repartidor: retiroPor,
                 ruta,
+                bultos: g.bultos ?? g.cantidad_bultos ?? '',
+                obs: (g.observaciones || g.obs || '').trim(),
                 base: baseFlete
             });
         }
@@ -193,9 +195,48 @@ window.renderLiquidacionRepartidores = () => {
                 tipoMov: 'OUT (Entrega)',
                 repartidor: entregaPor,
                 ruta,
+                bultos: g.bultos ?? g.cantidad_bultos ?? '',
+                obs: (g.observaciones || g.obs || '').trim(),
                 base: baseFlete
             });
         }
+    });
+
+    // Retiros sin guía vinculada (ej. cuenta corriente) para reflejar IN reales en el cierre
+    const retirosConGuia = new Set(
+        guias.map(g => (g.retiro_asociado || '').trim()).filter(Boolean)
+    );
+    const retiros = Array.isArray(window.retirosGlobal)
+        ? window.retirosGlobal
+        : Object.values(window.retirosGlobal || {});
+
+    retiros.forEach(r => {
+        if (!r || typeof r !== 'object') return;
+        const estado = String(r.estado || '').toLowerCase();
+        if (estado.includes('cancel')) return;
+
+        const idRetiro = String(r.id || r.codigo || r.retiro_id || '').trim();
+        if (idRetiro && retirosConGuia.has(idRetiro)) return;
+
+        const fechaISO = parsearFechaISO(r.fecha);
+        if (desdeISO && fechaISO && fechaISO < desdeISO) return;
+        if (hastaISO && fechaISO && fechaISO > hastaISO) return;
+
+        const repRetiro = String(r.asignado_a || r.repartidor || r.chofer || '').trim();
+        if (!repRetiro) return;
+
+        movimientos.push({
+            fecha: r.fecha || '-',
+            timestamp: r.timestamp || 0,
+            num: 'SIN GUÍA',
+            retiroAsoc: idRetiro || '-',
+            tipoMov: 'IN (Retiro)',
+            repartidor: repRetiro,
+            ruta: `${r.cliente || r.origen || ''} > ${r.sucursal || r.destino || ''}`,
+            bultos: r.bultos_reales ?? r.bultos ?? r.cantidad_bultos ?? '',
+            obs: String(r.observaciones || r.obs || r.notas || '').trim(),
+            base: Number(r.flete || r.total || 0)
+        });
     });
 
     const filtrados = movimientos
@@ -211,14 +252,24 @@ window.renderLiquidacionRepartidores = () => {
         if (esIn) cantIn++;
         else cantOut++;
 
+        const esSinGuia = m.num === 'SIN GUÍA';
         const pct = obtenerPorcentajeRepartidor(m.repartidor);
         const comision = m.base * pct;
         totalPagar += comision;
 
+        const extraDetalle = [
+            m.bultos !== '' && m.bultos !== null && m.bultos !== undefined ? `${m.bultos} bulto(s)` : '',
+            m.obs ? m.obs : ''
+        ].filter(Boolean).join(' · ');
+
+        const badgeGuia = esSinGuia
+            ? `<span style="padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold; background:#fefcbf; color:#975a16;">SIN GUÍA</span>`
+            : `<b>${m.num}</b>`;
+
         return `
             <tr>
                 <td>${m.fecha}</td>
-                <td><b>${m.num}</b></td>
+                <td>${badgeGuia}</td>
                 <td><small>${m.retiroAsoc}</small></td>
                 <td>
                     <span style="padding:2px 7px; border-radius:4px; font-size:11px; font-weight:bold; background:${esIn ? '#ebf8ff' : '#faf5ff'}; color:${esIn ? '#2b6cb0' : '#6b46c1'};">
@@ -226,7 +277,10 @@ window.renderLiquidacionRepartidores = () => {
                     </span>
                 </td>
                 <td>${m.repartidor}</td>
-                <td><small>${m.ruta}</small></td>
+                <td>
+                    <small>${m.ruta}</small>
+                    ${extraDetalle ? `<div style="font-size:11px; color:#555; margin-top:2px;">📦 ${extraDetalle}</div>` : ''}
+                </td>
                 <td>${formatearMoneda(m.base)}</td>
                 <td>${Math.round(pct * 100)}%</td>
                 <td><b>${formatearMoneda(comision)}</b></td>
@@ -259,7 +313,10 @@ let ultimoSnapshotHash = '';
 function sincronizarLiquidacionSiCambio() {
     const gLen = Array.isArray(window.historialGlobal) ? window.historialGlobal.length : 0;
     const rLen = Array.isArray(window.repartidoresGlobal) ? window.repartidoresGlobal.length : 0;
-    const hash = `${gLen}|${rLen}`;
+    const retLen = Array.isArray(window.retirosGlobal)
+        ? window.retirosGlobal.length
+        : Object.keys(window.retirosGlobal || {}).length;
+    const hash = `${gLen}|${rLen}|${retLen}`;
     if (hash !== ultimoSnapshotHash) {
         ultimoSnapshotHash = hash;
         window.renderLiquidacionRepartidores();
