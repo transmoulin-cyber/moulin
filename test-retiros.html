@@ -332,13 +332,18 @@
         <!-- ESTADÍSTICAS RÁPIDAS -->
         <div id="stats-repartidores" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-top:20px;"></div>
 
-        <!-- LIQUIDACIÓN SEMANAL -->
+    <!-- LIQUIDACIÓN SEMANAL -->
         <section class="caja" style="margin-top:25px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; border-bottom:1px solid #ccc; padding-bottom:8px; margin-bottom:15px;">
                 <h4 style="margin:0; color:var(--azul);">📊 Liquidación Semanal (Retiros IN / Entregas OUT)</h4>
-               <button type="button" onclick="imprimirLiquidacion()" style="background:#2b6cb0; color:white; border:none; padding:7px 14px; border-radius:4px; cursor:pointer; font-weight:bold;">
-    🖨️ Imprimir Liquidación
-</button>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" onclick="imprimirLiquidacion()" style="background:#2b6cb0; color:white; border:none; padding:7px 14px; border-radius:4px; cursor:pointer; font-weight:bold;">
+                        🖨️ Imprimir Liquidación
+                    </button>
+                    <button type="button" onclick="exportarLiquidacionExcel()" style="background:#1d6f42; color:white; border:none; padding:7px 14px; border-radius:4px; cursor:pointer; font-weight:bold;">
+                        📊 Exportar Excel
+                    </button>
+                </div>
             </div>
 
             <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:15px;">
@@ -397,7 +402,6 @@
         </section>
     </div>
 </main>
-
 <!-- ============================================ -->
 <!-- TAB 4: CUENTA CORRIENTE -->
 <!-- ============================================ -->
