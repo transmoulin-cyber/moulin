@@ -348,3 +348,78 @@ document.addEventListener('DOMContentLoaded', () => {
     window.renderLiquidacionRepartidores();
     setInterval(sincronizarLiquidacionSiCambio, 2000);
 });
+window.imprimirLiquidacion = () => {
+    // Asegura que la tabla y los totales estén al día antes de imprimir
+    if (typeof window.renderLiquidacionRepartidores === 'function') {
+        window.renderLiquidacionRepartidores();
+    }
+
+    const repTexto = document.getElementById('liq_repartidor')?.selectedOptions?.[0]?.textContent || 'Todos';
+    const desde = document.getElementById('liq_desde')?.value || '-';
+    const hasta = document.getElementById('liq_hasta')?.value || '-';
+    const cantIn = document.getElementById('liq_cant_in')?.textContent || '0';
+    const cantOut = document.getElementById('liq_cant_out')?.textContent || '0';
+    const total = document.getElementById('liq_total_pagar')?.textContent || '$ 0,00';
+    const tbodyHTML = document.getElementById('listaLiquidacion')?.innerHTML || '';
+
+    const ventana = window.open('', '_blank', 'width=950,height=700');
+    if (!ventana) {
+        alert('El navegador bloqueó la ventana de impresión. Habilitá pop-ups para este sitio.');
+        return;
+    }
+
+    ventana.document.write(`
+        <!DOCTYPE html>
+        <html lang="es">
+        <head>
+            <meta charset="UTF-8">
+            <title>Liquidación Repartidores - Moulin</title>
+            <style>
+                body { font-family: Arial, sans-serif; margin: 24px; color: #111; }
+                h2 { margin: 0 0 6px; }
+                .meta { font-size: 13px; color: #444; margin-bottom: 14px; }
+                .resumen { display: flex; gap: 16px; margin-bottom: 16px; }
+                .card { border: 1px solid #ccc; padding: 10px 14px; border-radius: 6px; min-width: 150px; }
+                table { width: 100%; border-collapse: collapse; font-size: 12px; }
+                th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; }
+                th { background: #f2f4f7; }
+                @media print { body { margin: 10px; } }
+            </style>
+        </head>
+        <body>
+            <h2>Liquidación de Repartidores — Transporte Moulin</h2>
+            <div class="meta">
+                <b>Repartidor:</b> ${repTexto} &nbsp;|&nbsp;
+                <b>Desde:</b> ${desde} &nbsp;|&nbsp;
+                <b>Hasta:</b> ${hasta}
+            </div>
+            <div class="resumen">
+                <div class="card"><small>IN (Retiros)</small><br><b>${cantIn}</b></div>
+                <div class="card"><small>OUT (Entregas)</small><br><b>${cantOut}</b></div>
+                <div class="card"><small>Total a Liquidar</small><br><b>${total}</b></div>
+            </div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Fecha</th>
+                        <th>N° Guía</th>
+                        <th>Retiro Asoc.</th>
+                        <th>Movimiento</th>
+                        <th>Repartidor</th>
+                        <th>Cliente / Ruta</th>
+                        <th>Flete Base</th>
+                        <th>% Com.</th>
+                        <th>A Liquidar</th>
+                    </tr>
+                </thead>
+                <tbody>${tbodyHTML}</tbody>
+            </table>
+        </body>
+        </html>
+    `);
+    ventana.document.close();
+    ventana.focus();
+    setTimeout(() => {
+        ventana.print();
+    }, 250);
+};
