@@ -428,6 +428,18 @@ window.imprimirLiquidacion = () => {
     }, 250);
 };
 
+function normalizarFechaISO(valor) {
+    if (!valor) return '';
+    const s = String(valor).trim();
+    const matchISO = s.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (matchISO) return matchISO[1];
+    const matchAR = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (matchAR) {
+        return `${matchAR[3]}-${matchAR[2].padStart(2, '0')}-${matchAR[1].padStart(2, '0')}`;
+    }
+    return typeof parsearFechaISO === 'function' ? parsearFechaISO(s) : '';
+}
+
 window.exportarLiquidacionExcel = () => {
     if (typeof XLSX === 'undefined') {
         alert('No se cargó la librería XLSX para exportar a Excel.');
@@ -438,11 +450,30 @@ window.exportarLiquidacionExcel = () => {
         window.renderLiquidacionRepartidores();
     }
 
-    const repElegido = document.getElementById('liq_repartidor')?.value || 'TODOS';
-    const desdeISO = document.getElementById('liq_desde')?.value || '';
-    const hastaISO = document.getElementById('liq_hasta')?.value || '';
+    const repElegido = String(document.getElementById('liq_repartidor')?.value || 'TODOS').trim();
+    const desdeISO = String(document.getElementById('liq_desde')?.value || '').trim();
+    const hastaISO = String(document.getElementById('liq_hasta')?.value || '').trim();
 
-    const filtrados = obtenerMovimientosLiquidacion(repElegido, desdeISO, hastaISO);
+    const baseMovimientos = typeof obtenerMovimientosLiquidacion === 'function'
+        ? obtenerMovimientosLiquidacion('TODOS', '', '')
+        : [];
+
+    const filtrados = baseMovimientos.filter(m => {
+        const repOk = repElegido === 'TODOS' ||
+            String(m.repartidor || '').trim().toLowerCase() === repElegido.toLowerCase();
+        if (!repOk) return false;
+
+        const fechaISO = normalizarFechaISO(m.fecha);
+        if (desdeISO && (!fechaISO || fechaISO < desdeISO)) return false;
+        if (hastaISO && (!fechaISO || fechaISO > hastaISO)) return false;
+        return true;
+    });
+
+    if (filtrados.length === 0) {
+        alert('No hay movimientos para exportar con ese repartidor y rango de fechas.');
+        return;
+    }
+
     const filas = filtrados.map(m => {
         const pct = obtenerPorcentajeRepartidor(m.repartidor);
         return {
