@@ -49,7 +49,6 @@ window.datosParaExcel = [];
 window.retiroAsociadoActual = null;
 let proximoNumero = 1001;
 let proximoRetiro = 1;
-let clienteExportarActual = null;
 
 // ============================================
 // TABS
@@ -1224,7 +1223,6 @@ window.renderRepartidores = () => {
 // ============================================
 // TAB 4: CUENTA CORRIENTE
 // ============================================
-let clienteExportarActual = null;
 
 function normalizarTextoBusqueda(valor) {
     return String(valor || '')
@@ -1258,7 +1256,7 @@ window.toggleFormPago = () => {
 };
 
 window.poblarDatalistClientesPago = () => {
-    const dl = document.getElementById('listaClientesPago');
+    const dl = document.getElementById('lista_clientes_ctacte');
     if (!dl || !Array.isArray(window.clientesGlobal)) return;
     dl.innerHTML = window.clientesGlobal
         .map(c => `<option value="${escaparHTML(c.nombre)}"></option>`)
