@@ -1224,20 +1224,56 @@ window.renderRepartidores = () => {
 // ============================================
 // TAB 4: CUENTA CORRIENTE
 // ============================================
+let clienteExportarActual = null;
+
+function normalizarTextoBusqueda(valor) {
+    return String(valor || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+}
+
+function escaparHTML(valor) {
+    return String(valor ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function escaparJS(valor) {
+    return String(valor ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'");
+}
+
 window.toggleFormPago = () => {
     const cont = document.getElementById('form-pago-container');
     if (!cont) return;
-    cont.style.display = (cont.style.display === 'none' || !cont.style.display) ? 'block' : 'none';
+    const abrir = cont.style.display === 'none' || !cont.style.display;
+    cont.style.display = abrir ? 'block' : 'none';
+    if (abrir) window.poblarDatalistClientesPago();
+};
+
+window.poblarDatalistClientesPago = () => {
+    const dl = document.getElementById('listaClientesPago');
+    if (!dl || !Array.isArray(window.clientesGlobal)) return;
+    dl.innerHTML = window.clientesGlobal
+        .map(c => `<option value="${escaparHTML(c.nombre)}"></option>`)
+        .join('');
 };
 
 window.guardarPago = async () => {
-    const cliente = (document.getElementById('pago_cliente')?.value || '').trim().toUpperCase();
+    const inputCliente = document.getElementById('pago_cliente');
+    const cliente = (inputCliente?.value || '').trim().toUpperCase();
     const monto = parseFloat(document.getElementById('pago_monto')?.value || 0);
     const tipo = document.getElementById('pago_tipo')?.value || 'efectivo';
     const obs = (document.getElementById('pago_observaciones')?.value || '').trim();
 
-    if (!cliente) return alert("⚠️ Seleccioná o escribí el nombre del cliente.");
-    if (!monto || monto <= 0) return alert("⚠️ Ingresá un monto válido mayor a 0.");
+    if (!cliente) return alert('⚠️ Seleccioná o escribí el nombre del cliente.');
+    if (!monto || monto <= 0) return alert('⚠️ Ingresá un monto válido mayor a 0.');
 
     try {
         await push(ref(db, 'moulin/ctacte_pagos'), {
@@ -1251,55 +1287,95 @@ window.guardarPago = async () => {
             sucursal: NOMBRE_SUCURSAL
         });
 
-        document.getElementById('pago_cliente').value = '';
+        if (inputCliente) inputCliente.value = '';
         document.getElementById('pago_monto').value = '';
         document.getElementById('pago_observaciones').value = '';
         window.toggleFormPago();
-        alert("✅ Pago registrado en Cuenta Corriente.");
+        alert('✅ Pago registrado en Cuenta Corriente.');
     } catch (e) {
-        console.error("Error al guardar pago:", e);
-        alert("❌ Error al registrar el pago.");
+        console.error('Error al guardar pago:', e);
+        alert('❌ Error al registrar el pago.');
     }
 };
 
-function calcularMovimientosCliente(nombreCliente) {
-    const nom = (nombreCliente || '').trim().toUpperCase();
-    const guiasCtaCte = window.historialGlobal.filter(g =>
-        (g.condicion || '').toUpperCase() === 'CTA CTE' &&
-        (((g.r_n || '').trim().toUpperCase() === nom && (g.pago_en || '').toUpperCase().includes('ORIGEN')) ||
-         ((g.d_n || '').trim().toUpperCase() === nom && (g.pago_en || '').toUpperCase().includes('DESTINO')) ||
-         ((g.r_n || '').trim().toUpperCase() === nom && !(g.pago_en || '').toUpperCase().includes('DESTINO')))
-    );
+function calcularMovimientosCliente(clienteObjOrNombre) {
+    const esObjeto = typeof clienteObjOrNombre === 'object' && clienteObjOrNombre !== null;
+    const nombreCliente = esObjeto ? clienteObjOrNombre.nombre : clienteObjOrNombre;
+    const saldoAnterior = esObjeto ? (parseFloat(clienteObjOrNombre.saldoAnterior) || 0) : 0;
 
-    const pagos = window.pagosCtaCteGlobal.filter(p => (p.cliente || '').trim().toUpperCase() === nom);
+    const nom = (nombreCliente || '').trim().toUpperCase();
+    const historial = Array.isArray(window.historialGlobal) ? window.historialGlobal : [];
+    const pagosGlobal = Array.isArray(window.pagosCtaCteGlobal) ? window.pagosCtaCteGlobal : [];
+
+    const guiasCtaCte = historial.filter(g => {
+        if ((g.condicion || '').toUpperCase() !== 'CTA CTE') return false;
+        const origen = (g.r_n || '').trim().toUpperCase();
+        const destino = (g.d_n || '').trim().toUpperCase();
+        const pagoEn = (g.pago_en || '').toUpperCase();
+
+        return (origen === nom && pagoEn.includes('ORIGEN')) ||
+               (destino === nom && pagoEn.includes('DESTINO')) ||
+               (origen === nom && !pagoEn.includes('DESTINO'));
+    });
+
+    const pagos = pagosGlobal.filter(p => (p.cliente || '').trim().toUpperCase() === nom);
 
     const totalGuias = guiasCtaCte.reduce((acc, g) => acc + (parseFloat(g.total) || 0), 0);
     const totalPagos = pagos.reduce((acc, p) => acc + (parseFloat(p.monto) || 0), 0);
+    const saldoActual = saldoAnterior + totalGuias - totalPagos;
 
-    return { guiasCtaCte, pagos, totalGuias, totalPagos, saldoActual: totalGuias - totalPagos };
+    return { guiasCtaCte, pagos, saldoAnterior, totalGuias, totalPagos, saldoActual };
+}
+
+function obtenerClientesFiltrados() {
+    const clientes = Array.isArray(window.clientesGlobal) ? window.clientesGlobal : [];
+    const q = normalizarTextoBusqueda(document.getElementById('buscarClienteCtaCte')?.value || '');
+    const soloConSaldo = Boolean(document.getElementById('filtroSoloSaldoCtaCte')?.checked);
+
+    return clientes.filter(c => {
+        if (q) {
+            const texto = normalizarTextoBusqueda(`${c.nombre || ''} ${c.localidad || ''} ${c.cuit || ''}`);
+            if (!texto.includes(q)) return false;
+        }
+        if (soloConSaldo) {
+            const mov = calcularMovimientosCliente(c);
+            if (Math.abs(mov.saldoActual) < 0.01) return false;
+        }
+        return true;
+    });
 }
 
 window.renderTablaClientes = () => {
     const tbody = document.getElementById('cuerpoTablaClientes');
     if (!tbody) return;
 
-    if (!window.clientesGlobal.length) {
+    window.poblarDatalistClientesPago();
+
+    const clientes = Array.isArray(window.clientesGlobal) ? window.clientesGlobal : [];
+    if (!clientes.length) {
         tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#666;">Sin clientes registrados.</td></tr>`;
         return;
     }
 
-    tbody.innerHTML = window.clientesGlobal.map(c => {
-        const mov = calcularMovimientosCliente(c.nombre);
+    const filtrados = obtenerClientesFiltrados();
+    if (!filtrados.length) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#666;">No hay clientes que coincidan con la búsqueda.</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = filtrados.map(c => {
+        const mov = calcularMovimientosCliente(c);
+        const nombreEsc = escaparJS(c.nombre);
         return `
             <tr>
-                <td><b>${c.nombre}</b></td>
-                <td>${c.localidad || '-'}</td>
-                <td>${c.ultimoCierre || '-'}</td>
-                <td>$${Number(c.saldoAnterior || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}</td>
+                <td><b>${escaparHTML(c.nombre)}</b></td>
+                <td>${escaparHTML(c.localidad || '-')}</td>
+                <td>${escaparHTML(c.ultimoCierre || '-')}</td>
+                <td>$${mov.saldoAnterior.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</td>
                 <td><b>$${mov.saldoActual.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</b></td>
                 <td>
-                    <button type="button" onclick="verDetalleCliente('${c.nombre.replace(/'/g, "\\'")}')" style="padding:4px 8px; cursor:pointer;">📄 Ver</button>
-                    <button type="button" onclick="abrirModalExportar('${c.nombre.replace(/'/g, "\\'")}')" style="padding:4px 8px; cursor:pointer;">📊 Exportar</button>
+                    <button type="button" onclick="verDetalleCliente('${nombreEsc}')" style="padding:4px 8px; cursor:pointer;">📄 Ver</button>
+                    <button type="button" onclick="abrirModalExportar('${nombreEsc}')" style="padding:4px 8px; cursor:pointer;">📊 Exportar</button>
                 </td>
             </tr>
         `;
@@ -1307,18 +1383,42 @@ window.renderTablaClientes = () => {
 };
 
 window.verDetalleCliente = (nombreCliente) => {
-    const mov = calcularMovimientosCliente(nombreCliente);
+    const clienteObj = (window.clientesGlobal || []).find(
+        c => (c.nombre || '').trim().toUpperCase() === (nombreCliente || '').trim().toUpperCase()
+    ) || nombreCliente;
+
+    const mov = calcularMovimientosCliente(clienteObj);
     const titulo = document.getElementById('detalle-cliente-titulo');
     const cont = document.getElementById('detalle-cliente-contenido');
     const modal = document.getElementById('modal-detalle-cliente');
     if (!titulo || !cont || !modal) return;
 
     titulo.innerText = `Cuenta Corriente: ${nombreCliente}`;
-    const filasGuias = mov.guiasCtaCte.map(g => `<tr><td>${g.fecha}</td><td>Guía ${g.num}</td><td>${g.r_l} > ${g.d_l}</td><td>$${Number(g.total || 0).toLocaleString('es-AR')}</td></tr>`).join('');
-    const filasPagos = mov.pagos.map(p => `<tr><td>${p.fecha}</td><td>Pago (${p.tipo})</td><td>${p.observaciones || '-'}</td><td style="color:green;">-$${Number(p.monto || 0).toLocaleString('es-AR')}</td></tr>`).join('');
+    const filasGuias = mov.guiasCtaCte.map(g => `
+        <tr>
+            <td>${escaparHTML(g.fecha)}</td>
+            <td>Guía ${escaparHTML(g.num)}</td>
+            <td>${escaparHTML(g.r_l || '-')} → ${escaparHTML(g.d_l || '-')}</td>
+            <td>$${Number(g.total || 0).toLocaleString('es-AR')}</td>
+        </tr>
+    `).join('');
+
+    const filasPagos = mov.pagos.map(p => `
+        <tr>
+            <td>${escaparHTML(p.fecha)}</td>
+            <td>Pago (${escaparHTML(p.tipo)})</td>
+            <td>${escaparHTML(p.observaciones || '-')}</td>
+            <td style="color:green;">-$${Number(p.monto || 0).toLocaleString('es-AR')}</td>
+        </tr>
+    `).join('');
 
     cont.innerHTML = `
-        <p><b>Total Guías Cta Cte:</b> $${mov.totalGuias.toLocaleString('es-AR')} | <b>Total Pagos:</b> $${mov.totalPagos.toLocaleString('es-AR')} | <b>Saldo:</b> $${mov.saldoActual.toLocaleString('es-AR')}</p>
+        <p>
+            <b>Saldo Ant.:</b> $${mov.saldoAnterior.toLocaleString('es-AR')} |
+            <b>Total Guías Cta Cte:</b> $${mov.totalGuias.toLocaleString('es-AR')} |
+            <b>Total Pagos:</b> $${mov.totalPagos.toLocaleString('es-AR')} |
+            <b>Saldo:</b> $${mov.saldoActual.toLocaleString('es-AR')}
+        </p>
         <table class="tabla-items">
             <thead><tr style="background:#eee;"><th>Fecha</th><th>Concepto</th><th>Detalle</th><th>Importe</th></tr></thead>
             <tbody>${filasGuias}${filasPagos}</tbody>
@@ -1348,20 +1448,28 @@ window.cerrarModalExportar = () => {
 
 window.ejecutarExportar = () => {
     if (!clienteExportarActual) return;
-    const mov = calcularMovimientosCliente(clienteExportarActual);
+    if (typeof XLSX === 'undefined') {
+        return alert('⚠️ No se cargó la librería XLSX para exportar a Excel.');
+    }
+
+    const clienteObj = (window.clientesGlobal || []).find(
+        c => (c.nombre || '').trim().toUpperCase() === (clienteExportarActual || '').trim().toUpperCase()
+    ) || clienteExportarActual;
+
+    const mov = calcularMovimientosCliente(clienteObj);
     const wb = XLSX.utils.book_new();
     const wsData = [
         [`Cuenta Corriente: ${clienteExportarActual}`],
         ['Fecha', 'Tipo', 'Referencia', 'Debe ($)', 'Haber ($)'],
+        ...(mov.saldoAnterior ? [[clienteObj.ultimoCierre || '-', 'Saldo Anterior', 'Arrastre', mov.saldoAnterior, 0]] : []),
         ...mov.guiasCtaCte.map(g => [g.fecha, 'Guía', g.num, Number(g.total || 0), 0]),
         ...mov.pagos.map(p => [p.fecha, `Pago (${p.tipo})`, p.observaciones || '', 0, Number(p.monto || 0)])
     ];
     const ws = XLSX.utils.aoa_to_sheet(wsData);
-    XLSX.utils.book_append_sheet(wb, ws, "CtaCte");
+    XLSX.utils.book_append_sheet(wb, ws, 'CtaCte');
     XLSX.writeFile(wb, `CtaCte_${clienteExportarActual.replace(/\s+/g, '_')}.xlsx`);
     window.cerrarModalExportar();
 };
-
 // ============================================
 // EXCEL DE GUÍAS
 // ============================================
