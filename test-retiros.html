@@ -438,7 +438,9 @@
                 <button onclick="toggleFormPago()" style="background:#ccc; color:#333; border:none; padding:10px 25px; border-radius:5px; cursor:pointer;">Cancelar</button>
             </div>
         </div>
-
+<input type="search" id="buscarClienteCtaCte" oninput="renderTablaClientes()" placeholder="Buscar cliente, localidad o CUIT..." style="padding:6px 10px; min-width:260px;">
+<label style="margin-left:10px;"><input type="checkbox" id="filtroSoloSaldoCtaCte" onchange="renderTablaClientes()"> Solo con saldo</label>
+    
         <!-- LISTA DE CLIENTES CON DEUDA -->
         <div style="overflow-x:auto; margin-top:20px;">
             <table class="tabla-items">
