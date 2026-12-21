@@ -88,6 +88,102 @@ function poblarSelectLiquidacion() {
     }
 }
 
+function obtenerMovimientosLiquidacion(repElegido, desdeISO, hastaISO) {
+    const guias = Array.isArray(window.historialGlobal) ? window.historialGlobal : [];
+    const movimientos = [];
+
+    guias.forEach(g => {
+        const fechaISO = parsearFechaISO(g.fecha);
+        if (desdeISO && fechaISO && fechaISO < desdeISO) return;
+        if (hastaISO && fechaISO && fechaISO > hastaISO) return;
+
+        const baseFlete = Number(g.flete || g.total || 0);
+        const ruta = `${g.r_n || ''} > ${g.d_n || ''}`;
+
+        const retiroPor = (g.retirado_por || '').trim();
+        if (retiroPor) {
+            movimientos.push({
+                fecha: g.fecha || '-',
+                timestamp: g.timestamp || 0,
+                num: g.num || '-',
+                retiroAsoc: g.retiro_asociado || '-',
+                tipoMov: 'IN (Retiro)',
+                repartidor: retiroPor,
+                ruta,
+                bultos: g.bultos ?? g.cantidad_bultos ?? '',
+                obs: (g.observaciones || g.obs || '').trim(),
+                base: baseFlete
+            });
+        }
+
+        const entregaPor = (g.entregado_por || g.asignado_a || '').trim();
+        if (entregaPor) {
+            movimientos.push({
+                fecha: g.fecha || '-',
+                timestamp: g.timestamp || 0,
+                num: g.num || '-',
+                retiroAsoc: g.retiro_asociado || '-',
+                tipoMov: 'OUT (Entrega)',
+                repartidor: entregaPor,
+                ruta,
+                bultos: g.bultos ?? g.cantidad_bultos ?? '',
+                obs: (g.observaciones || g.obs || '').trim(),
+                base: baseFlete
+            });
+        }
+    });
+
+    const retirosConGuia = new Set(
+        guias
+            .map(g => String(g.retiro_asociado || '').trim().toUpperCase())
+            .filter(Boolean)
+    );
+    const retiros = Array.isArray(window.retirosGlobal)
+        ? window.retirosGlobal
+        : Object.values(window.retirosGlobal || {});
+
+    retiros.forEach(r => {
+        if (!r || typeof r !== 'object') return;
+        const estado = String(r.estado || '').toLowerCase();
+        if (estado.includes('cancel')) return;
+
+        const idRetiro = String(r.num_retiro || r.id || r.codigo || r.retiro_id || '').trim();
+        const claveFirebase = String(r.firebaseID || '').trim();
+        if (
+            (idRetiro && retirosConGuia.has(idRetiro.toUpperCase())) ||
+            (claveFirebase && retirosConGuia.has(claveFirebase.toUpperCase()))
+        ) {
+            return;
+        }
+
+        const fechaISO = parsearFechaISO(r.fecha);
+        if (desdeISO && fechaISO && fechaISO < desdeISO) return;
+        if (hastaISO && fechaISO && fechaISO > hastaISO) return;
+
+        const repRetiro = String(r.asignado_a || r.repartidor || r.chofer || '').trim();
+        if (!repRetiro) return;
+
+        const destino = r.localidad || r.sucursal || r.destino || '';
+
+        movimientos.push({
+            fecha: r.fecha || '-',
+            timestamp: r.timestamp || 0,
+            num: 'SIN GUÍA',
+            retiroAsoc: idRetiro || claveFirebase || '-',
+            tipoMov: 'IN (Retiro)',
+            repartidor: repRetiro,
+            ruta: `${r.cliente || r.origen || ''} > ${destino}`,
+            bultos: r.bultos_reales ?? r.bultos ?? r.cantidad_bultos ?? '',
+            obs: String(r.observaciones || r.obs || r.notas || '').trim(),
+            base: Number(r.flete || r.total || 0)
+        });
+    });
+
+    return movimientos
+        .filter(m => repElegido === 'TODOS' || m.repartidor.toLowerCase() === repElegido.toLowerCase())
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+}
+
 window.guardarRepartidor = async () => {
     const sesion = obtenerSesionMoulin();
     const editId = (document.getElementById('rep_editando_id')?.value || '').trim();
@@ -158,99 +254,7 @@ window.renderLiquidacionRepartidores = () => {
     const desdeISO = document.getElementById('liq_desde')?.value || '';
     const hastaISO = document.getElementById('liq_hasta')?.value || '';
 
-    const guias = Array.isArray(window.historialGlobal) ? window.historialGlobal : [];
-    const movimientos = [];
-
-    guias.forEach(g => {
-        const fechaISO = parsearFechaISO(g.fecha);
-        if (desdeISO && fechaISO && fechaISO < desdeISO) return;
-        if (hastaISO && fechaISO && fechaISO > hastaISO) return;
-
-        const baseFlete = Number(g.flete || g.total || 0);
-        const ruta = `${g.r_n || ''} > ${g.d_n || ''}`;
-
-        const retiroPor = (g.retirado_por || '').trim();
-        if (retiroPor) {
-            movimientos.push({
-                fecha: g.fecha || '-',
-                timestamp: g.timestamp || 0,
-                num: g.num || '-',
-                retiroAsoc: g.retiro_asociado || '-',
-                tipoMov: 'IN (Retiro)',
-                repartidor: retiroPor,
-                ruta,
-                bultos: g.bultos ?? g.cantidad_bultos ?? '',
-                obs: (g.observaciones || g.obs || '').trim(),
-                base: baseFlete
-            });
-        }
-
-        const entregaPor = (g.entregado_por || g.asignado_a || '').trim();
-        if (entregaPor) {
-            movimientos.push({
-                fecha: g.fecha || '-',
-                timestamp: g.timestamp || 0,
-                num: g.num || '-',
-                retiroAsoc: g.retiro_asociado || '-',
-                tipoMov: 'OUT (Entrega)',
-                repartidor: entregaPor,
-                ruta,
-                bultos: g.bultos ?? g.cantidad_bultos ?? '',
-                obs: (g.observaciones || g.obs || '').trim(),
-                base: baseFlete
-            });
-        }
-    });
-
-// Retiros sin guía vinculada (ej. cuenta corriente) para reflejar IN reales en el cierre
-    const retirosConGuia = new Set(
-        guias
-            .map(g => String(g.retiro_asociado || '').trim().toUpperCase())
-            .filter(Boolean)
-    );
-    const retiros = Array.isArray(window.retirosGlobal)
-        ? window.retirosGlobal
-        : Object.values(window.retirosGlobal || {});
-
-    retiros.forEach(r => {
-        if (!r || typeof r !== 'object') return;
-        const estado = String(r.estado || '').toLowerCase();
-        if (estado.includes('cancel')) return;
-
-        const idRetiro = String(r.num_retiro || r.id || r.codigo || r.retiro_id || '').trim();
-        const claveFirebase = String(r.firebaseID || '').trim();
-        if (
-            (idRetiro && retirosConGuia.has(idRetiro.toUpperCase())) ||
-            (claveFirebase && retirosConGuia.has(claveFirebase.toUpperCase()))
-        ) {
-            return;
-        }
-
-        const fechaISO = parsearFechaISO(r.fecha);
-        if (desdeISO && fechaISO && fechaISO < desdeISO) return;
-        if (hastaISO && fechaISO && fechaISO > hastaISO) return;
-
-        const repRetiro = String(r.asignado_a || r.repartidor || r.chofer || '').trim();
-        if (!repRetiro) return;
-
-        const destino = r.localidad || r.sucursal || r.destino || '';
-
-        movimientos.push({
-            fecha: r.fecha || '-',
-            timestamp: r.timestamp || 0,
-            num: 'SIN GUÍA',
-            retiroAsoc: idRetiro || claveFirebase || '-',
-            tipoMov: 'IN (Retiro)',
-            repartidor: repRetiro,
-            ruta: `${r.cliente || r.origen || ''} > ${destino}`,
-            bultos: r.bultos_reales ?? r.bultos ?? r.cantidad_bultos ?? '',
-            obs: String(r.observaciones || r.obs || r.notas || '').trim(),
-            base: Number(r.flete || r.total || 0)
-        });
-    });
-    const filtrados = movimientos
-        .filter(m => repElegido === 'TODOS' || m.repartidor.toLowerCase() === repElegido.toLowerCase())
-        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    const filtrados = obtenerMovimientosLiquidacion(repElegido, desdeISO, hastaISO);
 
     let cantIn = 0;
     let cantOut = 0;
@@ -348,8 +352,8 @@ document.addEventListener('DOMContentLoaded', () => {
     window.renderLiquidacionRepartidores();
     setInterval(sincronizarLiquidacionSiCambio, 2000);
 });
+
 window.imprimirLiquidacion = () => {
-    // Asegura que la tabla y los totales estén al día antes de imprimir
     if (typeof window.renderLiquidacionRepartidores === 'function') {
         window.renderLiquidacionRepartidores();
     }
@@ -437,113 +441,24 @@ window.exportarLiquidacionExcel = () => {
     const repElegido = document.getElementById('liq_repartidor')?.value || 'TODOS';
     const desdeISO = document.getElementById('liq_desde')?.value || '';
     const hastaISO = document.getElementById('liq_hasta')?.value || '';
-    const guias = Array.isArray(window.historialGlobal) ? window.historialGlobal : [];
-    const movimientos = [];
 
-    guias.forEach(g => {
-        const fechaISO = parsearFechaISO(g.fecha);
-        if (desdeISO && fechaISO && fechaISO < desdeISO) return;
-        if (hastaISO && fechaISO && fechaISO > hastaISO) return;
-
-        const baseFlete = Number(g.flete || g.total || 0);
-        const ruta = `${g.r_n || ''} > ${g.d_n || ''}`;
-
-        const retiroPor = (g.retirado_por || '').trim();
-        if (retiroPor) {
-            movimientos.push({
-                Fecha: g.fecha || '-',
-                timestamp: g.timestamp || 0,
-                Guia: g.num || '-',
-                Retiro_Asoc: g.retiro_asociado || '-',
-                Movimiento: 'IN (Retiro)',
-                Repartidor: retiroPor,
-                Ruta: ruta,
-                Bultos: g.bultos ?? g.cantidad_bultos ?? '',
-                Observaciones: (g.observaciones || g.obs || '').trim(),
-                Flete_Base: baseFlete,
-                Pct_Comision: obtenerPorcentajeRepartidor(retiroPor)
-            });
-        }
-
-        const entregaPor = (g.entregado_por || g.asignado_a || '').trim();
-        if (entregaPor) {
-            movimientos.push({
-                Fecha: g.fecha || '-',
-                timestamp: g.timestamp || 0,
-                Guia: g.num || '-',
-                Retiro_Asoc: g.retiro_asociado || '-',
-                Movimiento: 'OUT (Entrega)',
-                Repartidor: entregaPor,
-                Ruta: ruta,
-                Bultos: g.bultos ?? g.cantidad_bultos ?? '',
-                Observaciones: (g.observaciones || g.obs || '').trim(),
-                Flete_Base: baseFlete,
-                Pct_Comision: obtenerPorcentajeRepartidor(entregaPor)
-            });
-        }
+    const filtrados = obtenerMovimientosLiquidacion(repElegido, desdeISO, hastaISO);
+    const filas = filtrados.map(m => {
+        const pct = obtenerPorcentajeRepartidor(m.repartidor);
+        return {
+            Fecha: m.fecha,
+            'N° Guía': m.num,
+            'Retiro Asoc.': m.retiroAsoc,
+            Movimiento: m.tipoMov,
+            Repartidor: m.repartidor,
+            'Cliente / Ruta': m.ruta,
+            Bultos: m.bultos,
+            Observaciones: m.obs,
+            'Flete Base': m.base,
+            '% Com.': Math.round(pct * 100),
+            'A Liquidar': Number((m.base * pct).toFixed(2))
+        };
     });
-
-    const retirosConGuia = new Set(
-        guias.map(g => String(g.retiro_asociado || '').trim().toUpperCase()).filter(Boolean)
-    );
-    const retiros = Array.isArray(window.retirosGlobal)
-        ? window.retirosGlobal
-        : Object.values(window.retirosGlobal || {});
-
-    retiros.forEach(r => {
-        if (!r || typeof r !== 'object') return;
-        if (String(r.estado || '').toLowerCase().includes('cancel')) return;
-
-        const idRetiro = String(r.num_retiro || r.id || r.codigo || r.retiro_id || '').trim();
-        const claveFirebase = String(r.firebaseID || '').trim();
-        if (
-            (idRetiro && retirosConGuia.has(idRetiro.toUpperCase())) ||
-            (claveFirebase && retirosConGuia.has(claveFirebase.toUpperCase()))
-        ) {
-            return;
-        }
-
-        const fechaISO = parsearFechaISO(r.fecha);
-        if (desdeISO && fechaISO && fechaISO < desdeISO) return;
-        if (hastaISO && fechaISO && fechaISO > hastaISO) return;
-
-        const repRetiro = String(r.asignado_a || r.repartidor || r.chofer || '').trim();
-        if (!repRetiro) return;
-
-        const destino = r.localidad || r.sucursal || r.destino || '';
-        const pct = obtenerPorcentajeRepartidor(repRetiro);
-
-        movimientos.push({
-            Fecha: r.fecha || '-',
-            timestamp: r.timestamp || 0,
-            Guia: 'SIN GUÍA',
-            Retiro_Asoc: idRetiro || claveFirebase || '-',
-            Movimiento: 'IN (Retiro)',
-            Repartidor: repRetiro,
-            Ruta: `${r.cliente || r.origen || ''} > ${destino}`,
-            Bultos: r.bultos_reales ?? r.bultos ?? r.cantidad_bultos ?? '',
-            Observaciones: String(r.observaciones || r.obs || r.notas || '').trim(),
-            Flete_Base: Number(r.flete || r.total || 0),
-            Pct_Comision: pct
-        });
-    });
-
-    const filas = movimientos
-        .filter(m => repElegido === 'TODOS' || m.Repartidor.toLowerCase() === repElegido.toLowerCase())
-        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-        .map(m => ({
-            Fecha: m.Fecha,
-            'N° Guía': m.Guia,
-            'Retiro Asoc.': m.Retiro_Asoc,
-            Movimiento: m.Movimiento,
-            Repartidor: m.Repartidor,
-            'Cliente / Ruta': m.Ruta,
-            Bultos: m.Bultos,
-            Observaciones: m.Observaciones,
-            'Flete Base': m.Flete_Base,
-            '% Com.': Math.round(m.Pct_Comision * 100),
-            'A Liquidar': Number((m.Flete_Base * m.Pct_Comision).toFixed(2))
-        }));
 
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.json_to_sheet(filas);
